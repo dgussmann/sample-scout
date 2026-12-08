@@ -100,7 +100,7 @@ int main()
                             { "/S/x/Clap_03.wav", Clap }, { "/S/x/Riser 8 bar.wav", FX }, { "/S/x/Top Loop 140.wav", DLoop },
                             { "/S/x/Piano Chord Am.wav", Keys }, { "/S/x/Melody Loop Cm 140bpm.wav", MLoop }, { "/S/x/Shaker 1.wav", Perc },
                             { "/S/TR-808_/808 LT 1.wav", Perc }, { "/S/808kit2/808 mid conga.wav", Perc }, { "/S/x/808 Clap 2.wav", Clap },
-                            { "/S/Abletunes - 808/Abletunes - 808 20 E.wav", Bass808 }, { "/S/x/BD 808 Long.wav", Kick }, { "/S/Cure Audio/Synth Oneshots/CA_MT_SY_SHOT_VIOINRUN_Fmaj.wav", Synth } };
+                            { "/S/Abletunes - 808/Abletunes - 808 20 E.wav", Bass808 }, { "/S/x/BD 808 Long.wav", Kick }, { "/S/Recordings/17-Audio 0008 [2025-05-19 130808].wav", -1 }, { "/S/x/808s Hard.wav", Bass808 }, { "/S/Cure Audio/Synth Oneshots/CA_MT_SY_SHOT_VIOINRUN_Fmaj.wav", Synth } };
         for (auto& c : cases)
         {
             const int t = typeFromName (c.path, t2);
@@ -166,6 +166,13 @@ int main()
         };
         c (true, full (hits808 (8 * 240.0 / 137, 4), "137_Em_Sub_Bass.wav"), "137_Em_Sub_Bass: 4 hits, exactly 8 bars at 137 -> loop");
         c (true, full (hits808 (14.0, 4), "untitled_subs.wav"), "Unnamed: 808 hits that stop and start again -> loop");
+        {   // a 14.8 s bounce full of 808 hits, already typed 808 by an older version
+            auto v = beatLoop (14.84, 96);
+            auto r = full (v, "17-Audio 0008 [2025-05-19 130808].wav");
+            c (true, r, "17-Audio 0008 [..130808] (14.8 s of hits) -> loop");
+            r.type = Bass808; classifyShape (r, "/S/Pack/17-Audio 0008 [2025-05-19 130808].wav");
+            c (true, r, "  ...still a loop even when typed 808");
+        }
         c (false, full (sustain (8.0), "808 - Diablo.wav"), "808 ringing for 8 s (named 808), full file -> one-shot");
         c (false, full (sustain (6.0), "808 Long 140.wav"), "808 'Long 140' ringing 6 s (not whole bars) -> one-shot");
         c (false, shape (sustain (8.0), "808 - Diablo.wav", 8.0), "808 ringing for 8 s (named 808) -> one-shot");

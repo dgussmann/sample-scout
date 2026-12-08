@@ -215,7 +215,9 @@ void classifyShape (Result& r, const std::string& path)
     // 5. a sound that dies away and hits loud again later is a pattern, not one sound
     if (r.laterDb < 50 && r.windowEndDb < 50 && r.laterDb > -20 && r.laterDb > r.windowEndDb + 15)
     { score += 3; strong = true; }
-    // 6. hits in the first 4 s (only meaningful when nothing above already shows a pattern)
+    // 6. many separate hits across a long file is a pattern
+    if (r.onsets >= 8 && L > 4.0f && ! shotWord) { score += 2; strong = true; }
+    // 7. hits in the first 4 s (only meaningful when nothing above already shows a pattern)
     if (! strong)
     {
         if (r.type == Bass808 && ! loopWord) score -= 3.0f;    // long-sustaining 808s are one-shots
@@ -412,8 +414,8 @@ int typeFromName (const std::string& path, int& type2)
                        "guiro", "cabasa", "maracas" }) || contains (low, { "perc", "shaker", "conga", "cowbell", "bongo" })) return Perc;
         // drum-machine abbreviations (LT = low tom, CB = cowbell...) only count next to a drum machine or kit name
         if (has (t, { "lt", "mt", "ht", "lc", "mc", "hc", "cb", "rs", "cl", "ma", "cy", "cp" })
-            && contains (low, { "808", "909", "707", "606", "727", "tr-", "drum", "kit", "machine" })) return Perc;
-        if (contains (low, { "808" }))
+            && (has (t, { "808", "909", "707", "606", "727" }) || contains (low, { "tr-", "drum", "kit", "machine" }))) return Perc;
+        if (has (t, { "808", "808s" }))                       // its own word: not digits inside "130808" or a date
             return has (t, { "bd", "kick", "kik", "bassdrum" }) && ! has (t, { "bass", "sub" }) ? Kick : Bass808;
         if (has (t, { "kick", "kicks", "kik", "bd", "bassdrum" }) || contains (low, { "kick" })) return Kick;
         if (has (t, { "vox", "vocal", "vocals", "voc", "acapella", "acappella", "chant", "adlib", "adlibs", "voice", "choir", "phrase" })
