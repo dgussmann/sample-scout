@@ -28,6 +28,18 @@ private:
     const char* dragging = nullptr;
 };
 
+// "drag to Ableton" handle for the loaded sample
+class DragHandle : public juce::Component
+{
+public:
+    explicit DragHandle (SampleScoutProcessor& p) : proc (p) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+private:
+    SampleScoutProcessor& proc;
+    bool dragging = false;
+};
+
 struct Knob : public juce::Component
 {
     Knob (const juce::String& name);
@@ -36,7 +48,7 @@ struct Knob : public juce::Component
 };
 }
 
-class SampleScoutEditor : public juce::AudioProcessorEditor, private juce::Timer,
+class SampleScoutEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer,
                           private juce::TableListBoxModel
 {
 public:
@@ -58,6 +70,9 @@ private:
     void selectedRowsChanged (int lastRowSelected) override;
     void cellClicked (int row, int col, const juce::MouseEvent&) override;
     void sortOrderChanged (int col, bool forwards) override;
+    juce::var getDragSourceDescription (const juce::SparseSet<int>& rows) override;
+    bool shouldDropFilesWhenDraggedExternally (const juce::DragAndDropTarget::SourceDetails&, juce::StringArray& files, bool& canMove) override;
+    juce::String dragPath;
 
     // folder list
     void folderSelected (int row);
@@ -78,6 +93,7 @@ private:
     juce::Label countLabel, statusLabel, infoLabel;
     juce::TableListBox table;
     ui::Waveform wave;
+    ui::DragHandle dragHandle { proc };
     juce::MidiKeyboardComponent keyboard;
 
     juce::ComboBox songKey, songScale, mode, autoGain;

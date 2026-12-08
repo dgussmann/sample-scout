@@ -417,6 +417,7 @@ void Library::load()
         r.rootPc = r.rootMidi >= 0 ? r.rootMidi % 12 : -1; r.keyPc = std::atoi (t[11].c_str()); r.keyQuality = std::atoi (t[12].c_str());
         r.pitchConfidence = (float) std::atof (t[13].c_str()); r.lengthSec = (float) std::atof (t[14].c_str()); r.loudness = (float) std::atof (t[15].c_str());
         r.keyFromName = t[16].size() > 0 && t[16][0] == '1'; r.typeFromName = t[16].size() > 1 && t[16][1] == '1';
+        if (e.analysed) ss::refreshFromName (r, t[1]);          // newer file-name rules apply to the saved library too
         loaded.push_back (std::move (e));
     }
     const ScopedLock sl (lock);

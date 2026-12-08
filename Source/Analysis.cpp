@@ -76,6 +76,57 @@ struct Biquad
 };
 } // namespace
 
+bool isDrumType (int t)
+{
+    return t == Kick || t == Snare || t == Clap || t == Hat || t == Cymbal || t == Perc || t == DLoop;
+}
+
+int bareNoteFromName (const std::string& fileName)
+{
+    // a lone note letter (optionally with # or b) as the LAST word of the name: "Sub Shot 10 - D", "808 20 E", "Bass_F#"
+    std::string s = fileName;
+    const auto slash = s.find_last_of ("/\\");
+    if (slash != std::string::npos) s = s.substr (slash + 1);
+    const auto dot = s.find_last_of ('.');
+    if (dot != std::string::npos) s = s.substr (0, dot);
+    while (! s.empty() && (s.back() == ' ' || s.back() == '_' || s.back() == '-' || s.back() == ')')) s.pop_back();
+    if (s.empty()) return -1;
+    size_t start = s.size();
+    while (start > 0 && std::isalnum ((unsigned char) s[start - 1]) == 0 && s[start - 1] != '#') break;
+    while (start > 0 && (std::isalpha ((unsigned char) s[start - 1]) || s[start - 1] == '#')) --start;
+    const std::string w = s.substr (start);
+    if (start > 0 && std::isdigit ((unsigned char) s[start - 1])) return -1;     // "D2" style sample numbering is not a key
+    if (w.empty() || w.size() > 2 || w[0] < 'A' || w[0] > 'G') return -1;
+    const int base[7] = { 9, 11, 0, 2, 4, 5, 7 };
+    int pc = base[w[0] - 'A'];
+    if (w.size() == 2) { if (w[1] == '#') ++pc; else if (w[1] == 'b') --pc; else return -1; }
+    if (start == 0) return -1;                                                   // the name must have other words too
+    return ((pc % 12) + 12) % 12;
+}
+
+void refreshFromName (Result& r, const std::string& path)
+{
+    int t2 = 0;
+    if (r.typeFromName) { const int t = typeFromName (path, t2); if (t >= 0) r.type = t; }
+    if (! r.keyFromName && ! isDrumType (r.type))
+    {
+        const int pc = bareNoteFromName (path);
+        if (pc >= 0)
+        {
+            r.keyFromName = true; r.keyPc = pc; r.keyQuality = SingleNote;
+            if (r.rootMidi >= 0)
+            {
+                int best = r.rootMidi, bd = 99;
+                for (int o = -6; o <= 6; ++o) { const int c = r.rootMidi + o; if (((c % 12) + 12) % 12 == pc && std::abs (o) < bd) { bd = std::abs (o); best = c; } }
+                r.rootMidi = best;
+            }
+            else r.rootMidi = (r.type == Bass808 || r.type == Bass ? 36 : 48) + pc;
+            r.rootPc = r.rootMidi % 12;
+        }
+    }
+    if (isDrumType (r.type) && ! r.keyFromName) { r.rootMidi = -1; r.rootPc = -1; r.keyPc = -1; r.keyQuality = NoPitch; }
+}
+
 const char* typeName (int t) { return kTypeNames[std::clamp (t, 0, NumTypes - 1)]; }
 const char* noteName (int pc) { return kNotes[((pc % 12) + 12) % 12]; }
 std::string keyLabel (int pc, int q)
@@ -217,14 +268,19 @@ int typeFromName (const std::string& path, int& type2)
             const bool drum = contains (low, { "drum", "beat", "break", "top", "perc", "hat", "kick", "groove", "fill" });
             if (lv == 0 || loop) return drum ? DLoop : MLoop;
         }
-        if (contains (low, { "808" })) return Bass808;
-        if (has (t, { "kick", "kicks", "kik", "bd", "bassdrum" }) || contains (low, { "kick" })) return Kick;
         if (has (t, { "clap", "claps", "clp" }) || contains (low, { "clap" })) return Clap;
         if (has (t, { "snare", "snares", "snr", "sd", "rimshot" }) || contains (low, { "snare" })) return Snare;
         if (has (t, { "hat", "hats", "hh", "hihat", "hihats", "oh", "ch" }) || contains (low, { "hihat", "hi-hat", "hi hat", "hats" })) return Hat;
         if (has (t, { "cymbal", "cymbals", "crash", "ride", "splash", "china" }) || contains (low, { "cymbal", "crash" })) return Cymbal;
-        if (has (t, { "perc", "percs", "percussion", "shaker", "tamb", "tambourine", "conga", "bongo", "rim", "tom", "toms",
-                       "cowbell", "clave", "block", "snap", "snaps", "triangle", "agogo", "guiro", "cabasa" }) || contains (low, { "perc", "shaker" })) return Perc;
+        if (has (t, { "perc", "percs", "percussion", "shaker", "tamb", "tambourine", "conga", "congas", "bongo", "bongos", "rim", "tom", "toms",
+                       "cowbell", "clave", "claves", "block", "snap", "snaps", "triangle", "agogo",
+                       "guiro", "cabasa", "maracas" }) || contains (low, { "perc", "shaker", "conga", "cowbell", "bongo" })) return Perc;
+        // drum-machine abbreviations (LT = low tom, CB = cowbell...) only count next to a drum machine or kit name
+        if (has (t, { "lt", "mt", "ht", "lc", "mc", "hc", "cb", "rs", "cl", "ma", "cy", "cp" })
+            && contains (low, { "808", "909", "707", "606", "727", "tr-", "drum", "kit", "machine" })) return Perc;
+        if (contains (low, { "808" }))
+            return has (t, { "bd", "kick", "kik", "bassdrum" }) && ! has (t, { "bass", "sub" }) ? Kick : Bass808;
+        if (has (t, { "kick", "kicks", "kik", "bd", "bassdrum" }) || contains (low, { "kick" })) return Kick;
         if (has (t, { "vox", "vocal", "vocals", "voc", "acapella", "acappella", "chant", "adlib", "adlibs", "voice", "choir", "phrase" })
             || contains (low, { "vocal", "acapella", "vox" })) return Vocal;
         if (has (t, { "fx", "sfx", "riser", "risers", "rise", "downlifter", "uplifter", "impact", "impacts", "sweep", "sweeps",
@@ -489,6 +545,7 @@ Result analyse (const float* x, int n, double sr, double totalLen, const std::st
     if (r.type == Kick || r.type == Snare || r.type == Clap || r.type == Hat || r.type == Cymbal || r.type == DLoop)
         if (! r.keyFromName) { r.rootMidi = -1; r.rootPc = -1; r.keyPc = -1; r.keyQuality = NoPitch; if (r.type2 == Chord) r.type2 = NoType2; }
     if ((r.type == MLoop || r.type == DLoop) && r.type2 == NoType2) r.type2 = Loop;
+    refreshFromName (r, path);
     (void) truncated;
     return r;
 }

@@ -98,7 +98,9 @@ int main()
         const N cases[] = { { "/S/Kicks/Kick_Hard_01.wav", Kick }, { "/S/Sample Agency - Rage Hybrid Trap/808 - Diablo.wav", Bass808 },
                             { "/S/Pack/Drums/Hats/OH_02.wav", Hat }, { "/S/Pack/Vox/Chop 5.wav", Vocal }, { "/S/x/Snare Tight.aif", Snare },
                             { "/S/x/Clap_03.wav", Clap }, { "/S/x/Riser 8 bar.wav", FX }, { "/S/x/Top Loop 140.wav", DLoop },
-                            { "/S/x/Piano Chord Am.wav", Keys }, { "/S/x/Melody Loop Cm 140bpm.wav", MLoop }, { "/S/x/Shaker 1.wav", Perc } };
+                            { "/S/x/Piano Chord Am.wav", Keys }, { "/S/x/Melody Loop Cm 140bpm.wav", MLoop }, { "/S/x/Shaker 1.wav", Perc },
+                            { "/S/TR-808_/808 LT 1.wav", Perc }, { "/S/808kit2/808 mid conga.wav", Perc }, { "/S/x/808 Clap 2.wav", Clap },
+                            { "/S/Abletunes - 808/Abletunes - 808 20 E.wav", Bass808 }, { "/S/x/BD 808 Long.wav", Kick }, { "/S/Cure Audio/Synth Oneshots/CA_MT_SY_SHOT_VIOINRUN_Fmaj.wav", Synth } };
         for (auto& c : cases)
         {
             const int t = typeFromName (c.path, t2);
@@ -115,6 +117,12 @@ int main()
             const bool ok = f == k.found && (! f || (pc == k.pc && q == k.q));
             check (ok, std::string ("Key tag: ") + k.name, f ? keyLabel (pc, q) : "none");
         }
+    }
+    {   // bare note letters at the end of names
+        struct B { const char* n; int pc; };
+        const B bs[] = { { "Abletunes - 808 20 E.wav", 4 }, { "[Dr. Ushuu] - Avant - Sub Shot 10 - D.wav", 2 }, { "Bass_F#.wav", 6 },
+                         { "808L_D2.wav", -1 }, { "Snare.wav", -1 }, { "E.wav", -1 }, { "Lead Eb.wav", 3 } };
+        for (auto& b : bs) { const int pc = bareNoteFromName (b.n); check (pc == b.pc, std::string ("Bare note: ") + b.n, pc >= 0 ? noteName (pc) : "none"); }
     }
     {   // loudness: 997 Hz sine 0 dBFS in one channel = -3.01 LUFS
         std::vector<float> s ((size_t) (3 * 48000)), z (s.size(), 0.0f);

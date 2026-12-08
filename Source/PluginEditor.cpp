@@ -156,6 +156,26 @@ void Waveform::mouseUp (const MouseEvent& e)
     dragging = nullptr;
     if (e.mouseWasClicked() && e.getNumberOfClicks() == 1) proc.preview();
 }
+void DragHandle::paint (Graphics& g)
+{
+    auto b = getLocalBounds().toFloat().reduced (0.5f);
+    const bool has = proc.getSample() != nullptr;
+    g.setColour (has ? kAccent.withAlpha (isMouseOver() ? 0.35f : 0.2f) : Colour (0xff24272e));
+    g.fillRoundedRectangle (b, 4);
+    g.setColour (has ? kAccent : kDim);
+    g.drawRoundedRectangle (b, 4, 1);
+    g.setFont (FontOptions (11.5f, Font::bold));
+    g.drawText (String::fromUTF8 ("\xe2\x87\xb1  DRAG TO ABLETON"), getLocalBounds(), Justification::centred);
+}
+
+void DragHandle::mouseDrag (const MouseEvent& e)
+{
+    if (dragging || e.getDistanceFromDragStart() < 4) return;
+    auto s = proc.getSample();
+    if (s == nullptr || ! File (s->path).existsAsFile()) return;
+    dragging = true;
+    DragAndDropContainer::performExternalDragDropOfFiles ({ s->path }, false, this, [this] { dragging = false; });
+}
 } // namespace ui
 
 //==============================================================================
@@ -250,6 +270,7 @@ SampleScoutEditor::SampleScoutEditor (SampleScoutProcessor& p)
     addAndMakeVisible (table);
 
     addAndMakeVisible (wave);
+    addAndMakeVisible (dragHandle);
     keyboard.setAvailableRange (24, 96);
     keyboard.setLowestVisibleKey (36);
     keyboard.setKeyWidth (14.0f);
@@ -301,7 +322,7 @@ void SampleScoutEditor::refilter (bool keepSelection)
     f.search = search.getText();
     if (folderRow == 1) f.favouritesOnly = true;
     else if (folderRow >= 2) f.folderPrefix = folders[folderRow - 2] + "/";
-    f.type = typeBox.getSelectedId() - 2;
+    f.type = typeBox.getSelectedId() <= 1 ? -1 : typeBox.getSelectedId() - 1;   // item ids: 1 = any, t + 1 = type t
     const int kid = keyBox.getSelectedId();
     f.keyPc = kid <= 1 ? -1 : (kid == 2 ? -2 : kid - 3);
     f.quality = qualityBox.getSelectedId() - 1;
@@ -350,6 +371,7 @@ void SampleScoutEditor::timerCallback()
     else s << String (lib.total.load()) << " samples in library";
     statusLabel.setText (s, dontSendNotification);
     wave.repaint();
+    dragHandle.repaint();
     updateInfo();
 }
 
@@ -442,6 +464,24 @@ void SampleScoutEditor::cellClicked (int row, int col, const MouseEvent& m)
     if (e.path == lastSamplePath) proc.preview();      // click again = audition again
 }
 
+var SampleScoutEditor::getDragSourceDescription (const SparseSet<int>& selected)
+{
+    // dragging a row: once the mouse leaves the plug-in window it becomes a file drag Ableton accepts
+    if (selected.isEmpty()) return {};
+    const int row = selected[0];
+    if (! isPositiveAndBelow (row, (int) rows.size())) return {};
+    dragPath = proc.library->get (rows[(size_t) row]).path;
+    return dragPath.isNotEmpty() ? var ("sample-scout-file") : var();
+}
+
+bool SampleScoutEditor::shouldDropFilesWhenDraggedExternally (const DragAndDropTarget::SourceDetails&, StringArray& files, bool& canMove)
+{
+    if (dragPath.isEmpty() || ! File (dragPath).existsAsFile()) return false;
+    files.add (dragPath);
+    canMove = false;                      // copy, never move the user's file
+    return true;
+}
+
 void SampleScoutEditor::sortOrderChanged (int col, bool fwd)
 {
     sortColumn = col; sortForward = fwd;
@@ -501,7 +541,12 @@ void SampleScoutEditor::resized()
     countLabel.setBounds (top.removeFromBottom (18));
     table.setBounds (top);
 
-    infoLabel.setBounds (panel.removeFromTop (20));
+    {
+        auto infoRow = panel.removeFromTop (22);
+        auto waveW = jmax (300, panel.getWidth() - 640);
+        dragHandle.setBounds (infoRow.getX() + waveW - 150, infoRow.getY(), 150, 20);
+        infoLabel.setBounds (infoRow.withWidth (waveW - 156));
+    }
     panel.removeFromTop (4);
     auto waveArea = panel.removeFromLeft (jmax (300, panel.getWidth() - 640));
     wave.setBounds (waveArea.withTrimmedBottom (4));

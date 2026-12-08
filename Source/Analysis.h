@@ -35,4 +35,8 @@ float integratedLoudness (const float* const* ch, int numCh, int n, double sr);
 float yinPitchHz (const float* x, int n, double sr, float& confidence);   // median over frames
 int   typeFromName (const std::string& path, int& type2);                  // -1 if no keyword
 bool  keyFromName (const std::string& fileName, int& rootPc, int& quality);
+int   bareNoteFromName (const std::string& fileName);                      // "808 20 E" -> 4, -1 if none
+bool  isDrumType (int type);
+// Re-apply the file-name rules to a stored result (used when the rules improve, without re-reading audio)
+void  refreshFromName (Result&, const std::string& path);
 }
