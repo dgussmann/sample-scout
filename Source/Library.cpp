@@ -7,6 +7,12 @@ using namespace juce;
 
 namespace
 {
+std::string makeSearchText (const String& path, const StringArray& roots)
+{
+    String rel = path;
+    for (auto& r : roots) if (path.startsWith (r + "/")) { rel = path.substring (r.length() + 1); break; }
+    return rel.upToLastOccurrenceOf (".", false, false).replaceCharacter ('_', ' ').toLowerCase().toStdString();
+}
 const StringArray kExts { ".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a" };
 bool wanted (const File& f)
 {
@@ -109,8 +115,10 @@ static bool fitsSongKey (const Entry& e, int songPc, bool songMinor)
 
 std::vector<int> Library::filter (const Filter& f) const
 {
-    StringArray words; words.addTokens (f.search.toLowerCase(), " ", "");
+    StringArray words; words.addTokens (f.search.toLowerCase().replaceCharacter ('_', ' '), " ", "");
     words.removeEmptyStrings();
+    std::vector<std::string> wordsStd;
+    for (auto& w : words) wordsStd.push_back (w.toStdString());
     std::vector<int> out;
     const ScopedLock sl (lock);
     out.reserve (entries.size());
@@ -130,9 +138,9 @@ std::vector<int> Library::filter (const Filter& f) const
         if (f.shape == 1 && e.res.isLoop) continue;
         if (f.shape == 2 && ! e.res.isLoop) continue;
         bool ok = true;
-        for (auto& w : words)
-            if (! e.name.containsIgnoreCase (w) && ! e.folder.containsIgnoreCase (w)
-                && ! String (ss::typeName (e.type())).equalsIgnoreCase (w)) { ok = false; break; }
+        for (size_t wi = 0; wi < wordsStd.size(); ++wi)
+            if (e.searchText.find (wordsStd[wi]) == std::string::npos
+                && ! String (ss::typeName (e.type())).equalsIgnoreCase (words[(int) wi])) { ok = false; break; }
         if (ok) out.push_back (i);
     }
     return out;
@@ -316,6 +324,7 @@ void Library::walkFolders()
             e.path = f.getFullPathName(); e.name = f.getFileNameWithoutExtension();
             e.folder = f.getParentDirectory().getFileName(); e.size = sz; e.mtime = mt;
             e.sortName = e.name.toLowerCase().toStdString(); e.sortFolder = e.folder.toLowerCase().toStdString();
+            e.searchText = makeSearchText (e.path, dirs);
             byPath[key] = (int) entries.size();
             entries.push_back (std::move (e));
             total = (int) entries.size();
@@ -477,6 +486,7 @@ void Library::load()
         if (e.analysed) { if (ss::refreshFromName (r, t[1])) e.analysed = false; else ss::classifyShape (r, t[1]); }   // newer rules apply to the saved library too
         loaded.push_back (std::move (e));
     }
+    for (auto& e : loaded) e.searchText = makeSearchText (e.path, dirs);
     const ScopedLock sl (lock);
     folders = dirs;
     entries = std::move (loaded);

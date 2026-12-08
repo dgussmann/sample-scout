@@ -223,7 +223,7 @@ SampleScoutEditor::SampleScoutEditor (SampleScoutProcessor& p)
         folders = proc.library->getFolders(); folderList.updateContent(); folderSelected (0);
     };
 
-    search.setTextToShowWhenEmpty ("Search names and folders...", kDim);
+    search.setTextToShowWhenEmpty ("Search names and folders (e.g. kercha bass)...", kDim);
     search.onTextChange = [this] { refilter (false); };
     addAndMakeVisible (search);
 

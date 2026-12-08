@@ -137,6 +137,15 @@ int main()
         c (false, run (tone ({ 55, 59, 62 }, 3.0, 0.3, 0.5), "untitled_y.wav"), "Unnamed 3 s chord fading out -> one-shot");
         c (true, shape (beatLoop (7.619, 126), "SHV - C minor - 126 BPM - Percussion 7.wav"), "126 BPM percussion, 4 bars -> loop");
         c (false, shape (beatLoop (2.0, 120), "Snare One Shot 3.wav"), "'One Shot' in the name -> one-shot");
+        auto sustain = [&] (double len)
+        {   // a distorted G1 sub that is still ringing when the file ends
+            std::vector<float> v ((size_t) (len * SR)); double ph = 0;
+            for (size_t i = 0; i < v.size(); ++i) { const double t = i / SR; ph += 2 * PI * hz (31) * (1 + 0.5 * std::exp (-t / 0.02)) / SR; v[i] = (float) (0.8 * std::tanh (2.0 * std::sin (ph)) * std::exp (-t / 6.0)); }
+            return v;
+        };
+        c (false, shape (sustain (8.0), "808 - Diablo.wav", 8.0), "808 ringing for 8 s (named 808) -> one-shot");
+        c (false, shape (sustain (8.0), "untitled_long.wav", 8.0), "Unnamed 8 s sustained sub -> one-shot");
+        c (false, shape (sustain (4.0), "Sub Bass 120 BPM D.wav", 4.0), "4 s sub with a BPM tag (exactly 2 bars) -> one-shot");
         check (bpmFromName ("/S/Melody Loop Cm 140bpm.wav") == 140 && bpmFromName ("/S/SHV - 126 BPM - x.wav") == 126 && bpmFromName ("/S/Kick 808.wav") == 0,
                "BPM read from names (140bpm, 126 BPM, none)", "");
     }

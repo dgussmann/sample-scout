@@ -146,6 +146,7 @@ void classifyShape (Result& r, const std::string& path)
     if (bpm > 0 && bpmFromName (file) > 0) score += 1.5f;      // a tempo in the file name: tempo-synced content
     if (r.type == MLoop || r.type == DLoop) score += 2;
     if (r.type == FX && ! loopWord) score -= 2.5f;             // risers / impacts end loud but are one-shots
+    if (r.type == Bass808 && ! loopWord) score -= 3.0f;        // long-sustaining 808s are one-shots
 
     // 2. length
     const float L = r.lengthSec;
@@ -185,10 +186,12 @@ void classifyShape (Result& r, const std::string& path)
     if (r.onsets >= 0 && L > 1.5f)
     {
         if (r.onsets >= 6) score += 1;
-        else if (r.onsets <= 1) score -= 1;
+        else if (r.onsets <= 2) score -= (L > 4.0f ? 4.0f : 1.5f);   // one long sustained sound, not a pattern
     }
+    // a single steady pitched note (808, bass, pad held note) is one sound however long it rings
+    if (r.keyQuality == SingleNote && r.pitchConfidence > 0.8f && r.onsets >= 0 && r.onsets <= 2 && ! loopWord) score -= 1.5f;
     r.loopScore = score;
-    r.isLoop = score > 0.5f;
+    r.isLoop = score > 1.0f;
     if (r.isLoop && r.type2 == NoType2) r.type2 = Loop;
     if (! r.isLoop && r.type2 == Loop && r.type != MLoop && r.type != DLoop) r.type2 = NoType2;
 }

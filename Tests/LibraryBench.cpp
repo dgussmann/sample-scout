@@ -12,7 +12,7 @@ int main()
     double worst = 0, worstSort = 0, worstGet = 0;
     for (int round = 0; round < 20; ++round)
     {
-        Filter f; f.search = round % 2 ? "kick" : "";
+        Filter f; f.search = round % 2 ? "pack 12 kick" : "";
         const double t0 = Time::getMillisecondCounterHiRes();
         auto rows = lib.filter (f);
         const double t1 = Time::getMillisecondCounterHiRes();

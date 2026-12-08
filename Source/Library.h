@@ -10,6 +10,7 @@ struct Entry
 {
     juce::String path, name, folder;      // folder = parent folder name (shown in the list)
     std::string sortName, sortFolder;     // lowercase copies for fast sorting
+    std::string searchText;               // lowercase: every folder below the library folder + the file name
     juce::int64 size = 0, mtime = 0;
     bool analysed = false, favourite = false, missing = false;
     int typeOverride = -1, type2Override = -1;
