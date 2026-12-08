@@ -143,9 +143,34 @@ int main()
             for (size_t i = 0; i < v.size(); ++i) { const double t = i / SR; ph += 2 * PI * hz (31) * (1 + 0.5 * std::exp (-t / 0.02)) / SR; v[i] = (float) (0.8 * std::tanh (2.0 * std::sin (ph)) * std::exp (-t / 6.0)); }
             return v;
         };
+        // like the plug-in: first 4 s analysed, plus the last 0.4 s and a few readings spread over the rest
+        auto full = [&] (const std::vector<float>& v, const std::string& name)
+        {
+            auto rms = [&] (size_t from, size_t len) { double e = 0; for (size_t i = from; i < from + len && i < v.size(); ++i) e += (double) v[i] * v[i]; return (float) (10 * std::log10 (e / std::max<size_t> (1, len) + 1e-12)); };
+            const double L = v.size() / SR;
+            float tail = 99, later = 99;
+            if (L > 4.05) { const size_t k = (size_t) std::min (SR * 0.4, v.size() / 5.0); tail = rms (v.size() - k, k); }
+            if (L > 4.5) { later = -200; for (int p = 0; p < 8; ++p) { const double t0 = 4.0 + (L - 4.4 - 0.25) * p / 7.0; later = std::max (later, rms ((size_t) (t0 * SR), (size_t) (0.25 * SR))); } }
+            return analyse (v.data(), (int) std::min<size_t> (v.size(), (size_t) (SR * 4)), SR, L, "/S/Pack/" + name, tail, later);
+        };
+        auto hits808 = [&] (double len, int n)
+        {   // n separate 808 hits with silence between them
+            std::vector<float> v ((size_t) (len * SR), 0.0f);
+            for (int h = 0; h < n; ++h)
+            {
+                const size_t s0 = (size_t) ((0.5 + h * len / n) * SR); double ph = 0;
+                for (size_t i = 0; i < (size_t) (1.4 * SR) && s0 + i < v.size(); ++i)
+                { const double t = i / SR; ph += 2 * PI * hz (28) / SR; v[s0 + i] = (float) (0.8 * std::tanh (2 * std::sin (ph)) * std::exp (-t / 0.5)); }
+            }
+            return v;
+        };
+        c (true, full (hits808 (8 * 240.0 / 137, 4), "137_Em_Sub_Bass.wav"), "137_Em_Sub_Bass: 4 hits, exactly 8 bars at 137 -> loop");
+        c (true, full (hits808 (14.0, 4), "untitled_subs.wav"), "Unnamed: 808 hits that stop and start again -> loop");
+        c (false, full (sustain (8.0), "808 - Diablo.wav"), "808 ringing for 8 s (named 808), full file -> one-shot");
+        c (false, full (sustain (6.0), "808 Long 140.wav"), "808 'Long 140' ringing 6 s (not whole bars) -> one-shot");
         c (false, shape (sustain (8.0), "808 - Diablo.wav", 8.0), "808 ringing for 8 s (named 808) -> one-shot");
         c (false, shape (sustain (8.0), "untitled_long.wav", 8.0), "Unnamed 8 s sustained sub -> one-shot");
-        c (false, shape (sustain (4.0), "Sub Bass 120 BPM D.wav", 4.0), "4 s sub with a BPM tag (exactly 2 bars) -> one-shot");
+        c (true, shape (sustain (4.0), "Sub Bass 120 BPM D.wav", 4.0), "Sub named 120 BPM, exactly 2 bars long -> loop (tempo-synced)");
         check (bpmFromName ("/S/Melody Loop Cm 140bpm.wav") == 140 && bpmFromName ("/S/SHV - 126 BPM - x.wav") == 126 && bpmFromName ("/S/Kick 808.wav") == 0,
                "BPM read from names (140bpm, 126 BPM, none)", "");
     }

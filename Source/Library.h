@@ -58,6 +58,8 @@ public:
     static juce::File storageFile();
     static ss::Result analyseFile (juce::AudioFormatManager&, const juce::File&, bool& ok);
     static float tailRmsDb (juce::AudioFormatReader&);
+    static float rmsDb (juce::AudioFormatReader&, juce::int64 start, int len);
+    static float laterRmsDb (juce::AudioFormatReader&);          // loudest of 8 short readings after the first 4 s
 
 private:
     void run() override;

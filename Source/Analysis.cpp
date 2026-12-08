@@ -104,6 +104,23 @@ int bareNoteFromName (const std::string& fileName)
     return ((pc % 12) + 12) % 12;
 }
 
+std::vector<int> tempoCandidates (const std::string& path)
+{
+    std::string file = path;
+    const auto slash = path.find_last_of ("/\\");
+    if (slash != std::string::npos) file = path.substr (slash + 1);
+    const auto dot = file.find_last_of ('.');
+    if (dot != std::string::npos) file = file.substr (0, dot);
+    std::vector<int> out;
+    for (auto& t : tokens (file))
+        if (! t.empty() && std::isdigit ((unsigned char) t[0]) && t.size() <= 3)
+        {
+            const int v = std::atoi (t.c_str());
+            if (v >= 60 && v <= 200) out.push_back (v);
+        }
+    return out;
+}
+
 int bpmFromName (const std::string& path)
 {
     // "140bpm", "140 BPM", "bpm140", "_140_" right next to "bpm" ... in the file name or its folder
@@ -146,7 +163,6 @@ void classifyShape (Result& r, const std::string& path)
     if (bpm > 0 && bpmFromName (file) > 0) score += 1.5f;      // a tempo in the file name: tempo-synced content
     if (r.type == MLoop || r.type == DLoop) score += 2;
     if (r.type == FX && ! loopWord) score -= 2.5f;             // risers / impacts end loud but are one-shots
-    if (r.type == Bass808 && ! loopWord) score -= 3.0f;        // long-sustaining 808s are one-shots
 
     // 2. length
     const float L = r.lengthSec;
@@ -157,23 +173,37 @@ void classifyShape (Result& r, const std::string& path)
         else if (L > 12.0f) score += 2;
         else if (L > 6.0f) score += 1;
     }
-    // 3. bar fit: whole bars at the named tempo, or exactly 1/2/4/8/16 bars at a whole-number tempo
+    // 3. bar fit: whole bars at the named tempo, at a bare number in the name ("137_Em_Sub_Bass", 14.0 s = 8 bars),
+    //    or exactly 1/2/4/8/16 bars at a whole-number tempo
+    bool strong = false;
     if (L > 1.2f)
     {
+        auto wholeBars = [L] (int t, double tol)
+        {
+            const double bars = L * t / 240.0;
+            for (int b : { 1, 2, 4, 8, 16, 32 }) if (std::fabs (bars - b) < tol * b) return true;
+            return false;
+        };
         if (bpm > 0)
         {
-            const double bars = L * bpm / 240.0, nearest = std::round (bars);
-            if (nearest >= 1 && std::fabs (bars - nearest) < 0.03 * nearest) score += 2; else score -= 0.5f;
+            if (wholeBars (bpm, 0.03)) { score += 2; strong = true; }
+            else score -= 0.5f;
         }
         else
         {
-            bool fit = false;
-            for (int b : { 1, 2, 4, 8, 16 })
+            bool numFit = false;
+            for (int t : tempoCandidates (file)) if (wholeBars (t, 0.015)) numFit = true;
+            if (numFit) { score += 3; strong = true; }
+            else
             {
-                const double t = b * 240.0 / L;                      // tempo that would make L exactly b bars
-                if (t >= 70 && t <= 180 && std::fabs (t - std::round (t)) < 0.03) fit = true;
+                bool fit = false;
+                for (int b : { 1, 2, 4, 8, 16 })
+                {
+                    const double t = b * 240.0 / L;
+                    if (t >= 70 && t <= 180 && std::fabs (t - std::round (t)) < 0.03) fit = true;
+                }
+                if (fit) score += 1;
             }
-            if (fit) score += 1;
         }
     }
     // 4. the ending: loops are cut while still sounding, one-shots fade to silence
@@ -182,14 +212,21 @@ void classifyShape (Result& r, const std::string& path)
         if (r.tailDb > -12) score += 1.5f;
         else if (r.tailDb < -30) score -= 1.5f;
     }
-    // 5. hits
-    if (r.onsets >= 0 && L > 1.5f)
+    // 5. a sound that dies away and hits loud again later is a pattern, not one sound
+    if (r.laterDb < 50 && r.windowEndDb < 50 && r.laterDb > -20 && r.laterDb > r.windowEndDb + 15)
+    { score += 3; strong = true; }
+    // 6. hits in the first 4 s (only meaningful when nothing above already shows a pattern)
+    if (! strong)
     {
-        if (r.onsets >= 6) score += 1;
-        else if (r.onsets <= 2) score -= (L > 4.0f ? 4.0f : 1.5f);   // one long sustained sound, not a pattern
+        if (r.type == Bass808 && ! loopWord) score -= 3.0f;    // long-sustaining 808s are one-shots
+        if (r.onsets >= 0 && L > 1.5f)
+        {
+            if (r.onsets >= 6) score += 1;
+            else if (r.onsets <= 2) score -= (L > 4.0f ? 4.0f : 1.5f);
+        }
+        if (r.keyQuality == SingleNote && r.pitchConfidence > 0.8f && r.onsets >= 0 && r.onsets <= 2 && ! loopWord) score -= 1.5f;
     }
-    // a single steady pitched note (808, bass, pad held note) is one sound however long it rings
-    if (r.keyQuality == SingleNote && r.pitchConfidence > 0.8f && r.onsets >= 0 && r.onsets <= 2 && ! loopWord) score -= 1.5f;
+    else if (r.onsets >= 6) score += 1;
     r.loopScore = score;
     r.isLoop = score > 1.0f;
     if (r.isLoop && r.type2 == NoType2) r.type2 = Loop;
@@ -430,7 +467,7 @@ bool keyFromName (const std::string& fileName, int& rootPc, int& quality)
 }
 
 //==============================================================================
-Result analyse (const float* x, int n, double sr, double totalLen, const std::string& path, float tailRmsDb)
+Result analyse (const float* x, int n, double sr, double totalLen, const std::string& path, float tailRmsDb, float laterRmsDb)
 {
     Result r;
     r.lengthSec = (float) totalLen;
@@ -452,6 +489,13 @@ Result analyse (const float* x, int n, double sr, double totalLen, const std::st
             tail = (float) (10 * std::log10 (e / std::max (1, k) + 1e-12));
         }
         if (tail < 50) r.tailDb = tail - r.loudness;
+        if (totalLen > (n / sr) + 0.5)
+        {   // level at the end of the analysed window, to spot sounds that die away and hit again later
+            const int k2 = std::min (m, (int) (sr * 0.25));
+            double e2 = 0; for (int i = m - k2; i < m; ++i) e2 += (double) a[i] * a[i];
+            r.windowEndDb = (float) (10 * std::log10 (e2 / std::max (1, k2) + 1e-12)) - r.loudness;
+            if (laterRmsDb < 50) r.laterDb = laterRmsDb - r.loudness;
+        }
     }
 
     // 10 ms RMS envelope

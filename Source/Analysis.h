@@ -27,14 +27,20 @@ struct Result
     // one-shot vs loop
     int   onsets = -1;            // separate hits in the first ~4 s (-1 = unknown)
     float tailDb = 99;            // level of the file's last 0.4 s relative to its loudness (99 = unknown)
+    float windowEndDb = 99;       // level at the end of the analysed first 4 s (relative to loudness)
+    float laterDb = 99;           // loudest short reading taken after the first 4 s (relative to loudness)
     bool  isLoop = false;
     float loopScore = 0;          // > 0 means loop; the size says how sure
 };
 
 // mono: the start of the file (up to ~4 s), sampleRate, totalLengthSec: whole file length,
 // path: full path (file and folder names are used as hints).
-// tailRmsDb: RMS level (dBFS) of the file's last 0.4 s when the file is longer than the analysed part (99 = unknown)
-Result analyse (const float* mono, int n, double sampleRate, double totalLengthSec, const std::string& path, float tailRmsDb = 99);
+// For files longer than the analysed part (all levels RMS dBFS, 99 = unknown):
+// tailRmsDb: the last 0.4 s; laterRmsDb: the loudest of a few short readings spread over the rest of the file
+Result analyse (const float* mono, int n, double sampleRate, double totalLengthSec, const std::string& path,
+                float tailRmsDb = 99, float laterRmsDb = 99);
+// numbers in a name that could be a tempo (60..200), e.g. "137_Em_Sub_Bass" -> 137
+std::vector<int> tempoCandidates (const std::string& path);
 
 // One-shot or loop, from the name, folder, length, bar fit, ending and hit count
 void  classifyShape (Result&, const std::string& path);
