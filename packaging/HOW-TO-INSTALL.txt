@@ -1,0 +1,7 @@
+SAMPLE SCOUT - INSTALL
+
+Quit Ableton first (Cmd+Q). Then in Terminal (change the path if needed):
+
+  xattr -dr com.apple.quarantine ~/Downloads/"Sample Scout" && ~/Downloads/"Sample Scout"/Install.command
+
+Reopen Ableton: Plug-Ins > VST3 > dgussmann > Sample Scout (an audio effect).
