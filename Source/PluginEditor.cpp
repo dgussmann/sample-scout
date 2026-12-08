@@ -333,7 +333,7 @@ void SampleScoutEditor::timerCallback()
 {
     auto& lib = *proc.library;
     const int v = lib.version.load();
-    if (v != lastVersion && Time::getMillisecondCounterHiRes() - lastRefilter > (lib.scanning ? 2500.0 : 200.0))
+    if (v != lastVersion && Time::getMillisecondCounterHiRes() - lastRefilter > (lib.scanning ? 6000.0 : 300.0))
     {
         lastVersion = v;
         if (folders != lib.getFolders()) { folders = lib.getFolders(); folderList.updateContent(); }

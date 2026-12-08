@@ -1,4 +1,7 @@
 #include "Library.h"
+#include <cstring>
+#include <cstdio>
+#include <cstdlib>
 
 using namespace juce;
 
@@ -21,13 +24,6 @@ File Library::storageFile()
 
 Library::Library() : Thread ("Sample Scout scanner")
 {
-    load();
-    if (folders.isEmpty())
-    {
-        const File san ("/Volumes/SAN DISK/Samples");
-        if (san.isDirectory()) folders.add (san.getFullPathName());
-    }
-    rescanRequested = true;
     startThread (Thread::Priority::low);
 }
 
@@ -142,26 +138,38 @@ std::vector<int> Library::filter (const Filter& f) const
 
 void Library::sort (std::vector<int>& idx, int column, bool forward) const
 {
-    const ScopedLock sl (lock);
-    auto key = [&] (int i) -> const Entry& { return entries[(size_t) i]; };
-    auto cmp = [&] (int a, int b)
+    struct Key { int i; int a; float len; std::string name, folder; };
+    std::vector<Key> keys; keys.reserve (idx.size());
     {
-        const Entry& x = key (a); const Entry& y = key (b);
-        int r = 0;
-        switch (column)
+        const ScopedLock sl (lock);
+        for (int i : idx)
         {
-            case 2: r = x.type() - y.type(); break;
-            case 3: r = x.type2() - y.type2(); break;
-            case 4: r = (x.res.keyPc * 4 + x.res.keyQuality) - (y.res.keyPc * 4 + y.res.keyQuality); break;
-            case 5: r = x.res.lengthSec < y.res.lengthSec ? -1 : (x.res.lengthSec > y.res.lengthSec ? 1 : 0); break;
-            case 6: r = x.folder.compareNatural (y.folder); break;
-            case 7: r = (int) y.favourite - (int) x.favourite; break;
-            default: break;
+            if (! isPositiveAndBelow (i, (int) entries.size())) continue;
+            const auto& e = entries[(size_t) i];
+            int a = 0;
+            switch (column)
+            {
+                case 2: a = e.type(); break;
+                case 3: a = e.type2(); break;
+                case 4: a = e.res.keyPc * 4 + e.res.keyQuality; break;
+                case 7: a = e.favourite ? 0 : 1; break;
+                default: break;
+            }
+            keys.push_back ({ i, a, e.res.lengthSec, e.sortName, column == 6 ? e.sortFolder : std::string() });
         }
-        if (r == 0) r = x.name.compareNatural (y.name);
+    }
+    auto cmp = [column, forward] (const Key& x, const Key& y)
+    {
+        int r = 0;
+        if (column == 5) r = x.len < y.len ? -1 : (x.len > y.len ? 1 : 0);
+        else if (column == 6) r = x.folder.compare (y.folder);
+        else if (column != 1) r = x.a - y.a;
+        if (r == 0) r = x.name.compare (y.name);
         return forward ? r < 0 : r > 0;
     };
-    std::stable_sort (idx.begin(), idx.end(), cmp);
+    std::sort (keys.begin(), keys.end(), cmp);
+    idx.clear();
+    for (auto& k : keys) idx.push_back (k.i);
 }
 
 //==============================================================================
@@ -188,6 +196,17 @@ ss::Result Library::analyseFile (AudioFormatManager& fm, const File& file, bool&
 
 void Library::run()
 {
+    load();
+    {
+        const ScopedLock sl (lock);
+        if (folders.isEmpty())
+        {
+            const File san ("/Volumes/SAN DISK/Samples");
+            if (san.isDirectory()) folders.add (san.getFullPathName());
+        }
+    }
+    ++version;
+    rescanRequested = true;
     double lastSave = Time::getMillisecondCounterHiRes();
     while (! threadShouldExit())
     {
@@ -240,6 +259,7 @@ void Library::walkFolders()
             Entry e;
             e.path = f.getFullPathName(); e.name = f.getFileNameWithoutExtension();
             e.folder = f.getParentDirectory().getFileName(); e.size = sz; e.mtime = mt;
+            e.sortName = e.name.toLowerCase().toStdString(); e.sortFolder = e.folder.toLowerCase().toStdString();
             byPath[key] = (int) entries.size();
             entries.push_back (std::move (e));
             total = (int) entries.size();
@@ -248,12 +268,14 @@ void Library::walkFolders()
     }
     // files deleted from folders that are online
     {
+        StringArray online;
+        for (auto& d : dirs) if (File (d).isDirectory()) online.add (d + "/");
         const ScopedLock sl (lock);
         for (auto& e : entries)
         {
-            bool online = false;
-            for (auto& d : dirs) if (e.path.startsWith (d + "/") && File (d).isDirectory()) online = true;
-            if (online && seen.find (e.path.toStdString()) == seen.end()) e.missing = true;
+            bool on = false;
+            for (auto& d : online) if (e.path.startsWith (d)) { on = true; break; }
+            if (on && seen.find (e.path.toStdString()) == seen.end()) e.missing = true;
         }
     }
     dirty = true; ++version;
@@ -270,7 +292,7 @@ void Library::analyseAll()
     toAnalyse = (int) todo.size();
     if (todo.empty()) return;
 
-    const int nThreads = jlimit (1, 8, SystemStats::getNumCpus() - 1);
+    const int nThreads = jlimit (1, 3, SystemStats::getNumCpus() / 3);
     std::atomic<size_t> next { 0 };
     struct Worker : public Thread
     {
@@ -320,51 +342,87 @@ void Library::analyseAll()
 //==============================================================================
 void Library::save()
 {
-    String out;
+    // std::string appends are amortised O(1); juce::String appends rescan the whole string (O(n^2) over 20 MB).
+    std::string out;
+    int n = 0;
     {
         const ScopedLock sl (lock);
-        out.preallocateBytes ((size_t) entries.size() * 200 + 1024);
-        out << "SSLIB1\n";
-        for (auto& f : folders) out << "F\t" << f << "\n";
-        for (auto& e : entries)
-        {
-            const auto& r = e.res;
-            out << "E\t" << e.path << "\t" << e.size << "\t" << e.mtime << "\t" << (int) e.analysed << "\t" << (int) e.favourite
-                << "\t" << e.typeOverride << "\t" << e.type2Override << "\t" << r.type << "\t" << r.type2 << "\t" << r.rootMidi
-                << "\t" << r.keyPc << "\t" << r.keyQuality << "\t" << String (r.pitchConfidence, 2) << "\t" << String (r.lengthSec, 3)
-                << "\t" << String (r.loudness, 1) << "\t" << (int) r.keyFromName << (int) r.typeFromName << "\n";
-        }
+        out.reserve (entries.size() * 220 + 1024);
+        out += "SSLIB1\n";
+        for (auto& f : folders) { out += "F\t"; out += f.toStdString(); out += "\n"; }
+        n = (int) entries.size();
         dirty = false;
+    }
+    char num[256];
+    for (int start = 0; start < n; start += 2000)
+    {
+        const ScopedLock sl (lock);                    // short holds only
+        for (int i = start; i < jmin (n, start + 2000, (int) entries.size()); ++i)
+        {
+            const auto& e = entries[(size_t) i];
+            const auto& r = e.res;
+            out += "E\t"; out += e.path.toStdString();
+            std::snprintf (num, sizeof num, "\t%lld\t%lld\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.3f\t%.1f\t%d%d\n",
+                           (long long) e.size, (long long) e.mtime, (int) e.analysed, (int) e.favourite, e.typeOverride, e.type2Override,
+                           r.type, r.type2, r.rootMidi, r.keyPc, r.keyQuality, r.pitchConfidence, r.lengthSec, r.loudness,
+                           (int) r.keyFromName, (int) r.typeFromName);
+            out += num;
+        }
     }
     const auto f = storageFile();
     f.getParentDirectory().createDirectory();
     const auto tmp = f.getSiblingFile ("library.tmp");
-    if (tmp.replaceWithText (out, false, false, "\n")) tmp.moveFileTo (f);
+    {
+        FileOutputStream os (tmp);
+        if (! os.openedOk()) return;
+        os.setPosition (0); os.truncate();
+        os.write (out.data(), out.size());
+        os.flush();
+        if (os.getStatus().failed()) return;
+    }
+    tmp.moveFileTo (f);
 }
 
 void Library::load()
 {
     const auto f = storageFile();
     if (! f.existsAsFile()) return;
-    StringArray lines; f.readLines (lines);
-    if (lines.isEmpty() || lines[0] != "SSLIB1") return;
-    const ScopedLock sl (lock);
-    for (int li = 1; li < lines.size(); ++li)
+    MemoryBlock mb;
+    if (! f.loadFileAsData (mb)) return;
+    const char* p = (const char*) mb.getData();
+    const char* end = p + mb.getSize();
+    auto nextLine = [&] (std::string& line) { if (p >= end) return false; const char* q = (const char*) std::memchr (p, '\n', (size_t) (end - p)); if (! q) q = end; line.assign (p, q); p = q + 1; return true; };
+    std::string line;
+    if (! nextLine (line) || line != "SSLIB1") return;
+    std::vector<Entry> loaded; StringArray dirs;
+    std::vector<std::string> t; t.reserve (20);
+    while (nextLine (line))
     {
-        StringArray t; t.addTokens (lines[li], "\t", "");
-        if (t.size() >= 2 && t[0] == "F") { folders.addIfNotAlreadyThere (t[1]); continue; }
+        t.clear(); size_t s = 0;
+        for (;;) { const size_t k = line.find ('\t', s); t.push_back (line.substr (s, k == std::string::npos ? std::string::npos : k - s)); if (k == std::string::npos) break; s = k + 1; }
+        if (t.size() >= 2 && t[0] == "F") { dirs.addIfNotAlreadyThere (String::fromUTF8 (t[1].c_str())); continue; }
         if (t.size() < 17 || t[0] != "E") continue;
         Entry e;
-        e.path = t[1]; e.name = File (e.path).getFileNameWithoutExtension(); e.folder = File (e.path).getParentDirectory().getFileName();
-        e.size = t[2].getLargeIntValue(); e.mtime = t[3].getLargeIntValue(); e.analysed = t[4].getIntValue() != 0;
-        e.favourite = t[5].getIntValue() != 0; e.typeOverride = t[6].getIntValue(); e.type2Override = t[7].getIntValue();
+        e.path = String::fromUTF8 (t[1].c_str());
+        const auto slash = t[1].find_last_of ('/');
+        const std::string file = slash == std::string::npos ? t[1] : t[1].substr (slash + 1);
+        const auto dot = file.find_last_of ('.');
+        e.name = String::fromUTF8 ((dot == std::string::npos ? file : file.substr (0, dot)).c_str());
+        if (slash != std::string::npos) { const auto parent = t[1].substr (0, slash); const auto s2 = parent.find_last_of ('/'); e.folder = String::fromUTF8 ((s2 == std::string::npos ? parent : parent.substr (s2 + 1)).c_str()); }
+        e.sortName = e.name.toLowerCase().toStdString(); e.sortFolder = e.folder.toLowerCase().toStdString();
+        e.size = std::atoll (t[2].c_str()); e.mtime = std::atoll (t[3].c_str()); e.analysed = std::atoi (t[4].c_str()) != 0;
+        e.favourite = std::atoi (t[5].c_str()) != 0; e.typeOverride = std::atoi (t[6].c_str()); e.type2Override = std::atoi (t[7].c_str());
         auto& r = e.res;
-        r.type = t[8].getIntValue(); r.type2 = t[9].getIntValue(); r.rootMidi = t[10].getIntValue();
-        r.rootPc = r.rootMidi >= 0 ? r.rootMidi % 12 : -1; r.keyPc = t[11].getIntValue(); r.keyQuality = t[12].getIntValue();
-        r.pitchConfidence = t[13].getFloatValue(); r.lengthSec = t[14].getFloatValue(); r.loudness = t[15].getFloatValue();
-        r.keyFromName = t[16].substring (0, 1) == "1"; r.typeFromName = t[16].substring (1, 2) == "1";
-        byPath[e.path.toStdString()] = (int) entries.size();
-        entries.push_back (std::move (e));
+        r.type = std::atoi (t[8].c_str()); r.type2 = std::atoi (t[9].c_str()); r.rootMidi = std::atoi (t[10].c_str());
+        r.rootPc = r.rootMidi >= 0 ? r.rootMidi % 12 : -1; r.keyPc = std::atoi (t[11].c_str()); r.keyQuality = std::atoi (t[12].c_str());
+        r.pitchConfidence = (float) std::atof (t[13].c_str()); r.lengthSec = (float) std::atof (t[14].c_str()); r.loudness = (float) std::atof (t[15].c_str());
+        r.keyFromName = t[16].size() > 0 && t[16][0] == '1'; r.typeFromName = t[16].size() > 1 && t[16][1] == '1';
+        loaded.push_back (std::move (e));
     }
+    const ScopedLock sl (lock);
+    folders = dirs;
+    entries = std::move (loaded);
+    byPath.clear();
+    for (int i = 0; i < (int) entries.size(); ++i) byPath[entries[(size_t) i].path.toStdString()] = i;
     total = (int) entries.size();
 }
