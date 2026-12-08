@@ -25,6 +25,7 @@ struct Filter
     int keyPc = -1;                       // -1 any, -2 = fits the song key
     int quality = 0;                      // 0 any, 1 single note, 2 major, 3 minor
     int length = 0;                       // 0 any, 1 < 1 s, 2 < 4 s, 3 > 4 s
+    int shape = 0;                        // 0 any, 1 one-shots, 2 loops
     bool favouritesOnly = false, chordsOnly = false;
     int songPc = 0; bool songMinor = true;
 };
@@ -50,11 +51,12 @@ public:
 
     // progress
     std::atomic<int> total { 0 }, analysedCount { 0 }, toAnalyse { 0 };
-    std::atomic<bool> scanning { false };
+    std::atomic<bool> scanning { false }, tailPassRunning { false };
     std::atomic<int> version { 0 };                    // bumps whenever entries change
 
     static juce::File storageFile();
     static ss::Result analyseFile (juce::AudioFormatManager&, const juce::File&, bool& ok);
+    static float tailRmsDb (juce::AudioFormatReader&);
 
 private:
     void run() override;
@@ -62,6 +64,7 @@ private:
     void save();
     void walkFolders();
     void analyseAll();
+    void tailPass();                      // older libraries: measure file endings for one-shot / loop
 
     mutable juce::CriticalSection lock;
     juce::StringArray folders;

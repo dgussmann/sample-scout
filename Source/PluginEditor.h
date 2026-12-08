@@ -87,10 +87,10 @@ private:
     juce::ListBox folderList;
     juce::TextButton addFolder { "+ Add folder" }, rescan { "Rescan" }, removeFolder { "Remove" };
     juce::TextEditor search;
-    juce::ComboBox typeBox, keyBox, qualityBox, lengthBox;
+    juce::ComboBox typeBox, keyBox, qualityBox, lengthBox, shapeBox;
     juce::ToggleButton chordsOnly { "Chords" };
     juce::TextButton clearBtn { "Clear" };
-    juce::Label countLabel, statusLabel, infoLabel;
+    juce::Label countLabel, statusLabel, infoLabel, resultLabel;
     juce::TableListBox table;
     ui::Waveform wave;
     ui::DragHandle dragHandle { proc };

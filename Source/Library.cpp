@@ -127,6 +127,8 @@ std::vector<int> Library::filter (const Filter& f) const
         if (f.length == 1 && e.res.lengthSec >= 1.0f) continue;
         if (f.length == 2 && e.res.lengthSec >= 4.0f) continue;
         if (f.length == 3 && e.res.lengthSec < 4.0f) continue;
+        if (f.shape == 1 && e.res.isLoop) continue;
+        if (f.shape == 2 && ! e.res.isLoop) continue;
         bool ok = true;
         for (auto& w : words)
             if (! e.name.containsIgnoreCase (w) && ! e.folder.containsIgnoreCase (w)
@@ -173,6 +175,22 @@ void Library::sort (std::vector<int>& idx, int column, bool forward) const
 }
 
 //==============================================================================
+float Library::tailRmsDb (AudioFormatReader& r)
+{
+    const int64 total = r.lengthInSamples;
+    const int k = (int) jmin<int64> (total / 5, (int64) (r.sampleRate * 0.4));
+    if (k <= 0) return 99;
+    AudioBuffer<float> b ((int) jmin<unsigned int> (2, r.numChannels), k);
+    r.read (&b, 0, k, total - k, true, b.getNumChannels() > 1);
+    double e = 0;
+    for (int i = 0; i < k; ++i)
+    {
+        float s = 0; for (int c = 0; c < b.getNumChannels(); ++c) s += b.getSample (c, i);
+        s /= (float) b.getNumChannels(); e += (double) s * s;
+    }
+    return (float) (10 * std::log10 (e / k + 1e-12));
+}
+
 ss::Result Library::analyseFile (AudioFormatManager& fm, const File& file, bool& ok)
 {
     ok = false;
@@ -191,7 +209,8 @@ ss::Result Library::analyseFile (AudioFormatManager& fm, const File& file, bool&
         mono[(size_t) i] = s / (float) buf.getNumChannels();
     }
     ok = true;
-    return ss::analyse (mono.data(), n, sr, (double) total / sr, file.getFullPathName().toStdString());
+    const float tail = total > n ? tailRmsDb (*r) : 99.0f;
+    return ss::analyse (mono.data(), n, sr, (double) total / sr, file.getFullPathName().toStdString(), tail);
 }
 
 void Library::run()
@@ -215,6 +234,7 @@ void Library::run()
             scanning = true;
             walkFolders();
             analyseAll();
+            tailPass();
             scanning = false;
             save();
             lastSave = Time::getMillisecondCounterHiRes();
@@ -222,6 +242,42 @@ void Library::run()
         if (dirty && Time::getMillisecondCounterHiRes() - lastSave > 5000) { save(); lastSave = Time::getMillisecondCounterHiRes(); }
         wake.wait (1000);
     }
+}
+
+void Library::tailPass()
+{
+    // entries analysed before one-shot/loop detection existed: read just the end of each longer file
+    std::vector<int> todo;
+    {
+        const ScopedLock sl (lock);
+        for (int i = 0; i < (int) entries.size(); ++i)
+        {
+            const auto& e = entries[(size_t) i];
+            if (e.analysed && ! e.missing && e.res.tailDb > 50 && e.res.lengthSec > 4.0f) todo.push_back (i);
+        }
+    }
+    if (todo.empty()) return;
+    toAnalyse = (int) todo.size(); analysedCount = 0; tailPassRunning = true;
+    AudioFormatManager fm; fm.registerBasicFormats();
+    for (size_t k = 0; k < todo.size() && ! threadShouldExit() && ! rescanRequested; ++k)
+    {
+        String path;
+        { const ScopedLock sl (lock); if (todo[k] < (int) entries.size()) path = entries[(size_t) todo[k]].path; }
+        float tail = 99;
+        if (std::unique_ptr<AudioFormatReader> r { fm.createReaderFor (File (path)) }) tail = tailRmsDb (*r);
+        {
+            const ScopedLock sl (lock);
+            if (todo[k] < (int) entries.size() && entries[(size_t) todo[k]].path == path)
+            {
+                auto& res = entries[(size_t) todo[k]].res;
+                res.tailDb = tail < 50 ? tail - res.loudness : -99.0f;     // -99: unreadable, stop retrying
+                ss::classifyShape (res, path.toStdString());
+            }
+        }
+        ++analysedCount;
+        if (analysedCount % 500 == 0) { ++version; dirty = true; }
+    }
+    tailPassRunning = false; ++version; dirty = true;
 }
 
 void Library::walkFolders()
@@ -348,7 +404,7 @@ void Library::save()
     {
         const ScopedLock sl (lock);
         out.reserve (entries.size() * 220 + 1024);
-        out += "SSLIB1\n";
+        out += "SSLIB2\n";
         for (auto& f : folders) { out += "F\t"; out += f.toStdString(); out += "\n"; }
         n = (int) entries.size();
         dirty = false;
@@ -362,10 +418,10 @@ void Library::save()
             const auto& e = entries[(size_t) i];
             const auto& r = e.res;
             out += "E\t"; out += e.path.toStdString();
-            std::snprintf (num, sizeof num, "\t%lld\t%lld\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.3f\t%.1f\t%d%d\n",
+            std::snprintf (num, sizeof num, "\t%lld\t%lld\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.3f\t%.1f\t%d%d\t%d\t%.1f\t%d\t%.1f\n",
                            (long long) e.size, (long long) e.mtime, (int) e.analysed, (int) e.favourite, e.typeOverride, e.type2Override,
                            r.type, r.type2, r.rootMidi, r.keyPc, r.keyQuality, r.pitchConfidence, r.lengthSec, r.loudness,
-                           (int) r.keyFromName, (int) r.typeFromName);
+                           (int) r.keyFromName, (int) r.typeFromName, r.onsets, r.tailDb, (int) r.isLoop, r.loopScore);
             out += num;
         }
     }
@@ -393,7 +449,7 @@ void Library::load()
     const char* end = p + mb.getSize();
     auto nextLine = [&] (std::string& line) { if (p >= end) return false; const char* q = (const char*) std::memchr (p, '\n', (size_t) (end - p)); if (! q) q = end; line.assign (p, q); p = q + 1; return true; };
     std::string line;
-    if (! nextLine (line) || line != "SSLIB1") return;
+    if (! nextLine (line) || (line != "SSLIB1" && line != "SSLIB2")) return;
     std::vector<Entry> loaded; StringArray dirs;
     std::vector<std::string> t; t.reserve (20);
     while (nextLine (line))
@@ -417,7 +473,8 @@ void Library::load()
         r.rootPc = r.rootMidi >= 0 ? r.rootMidi % 12 : -1; r.keyPc = std::atoi (t[11].c_str()); r.keyQuality = std::atoi (t[12].c_str());
         r.pitchConfidence = (float) std::atof (t[13].c_str()); r.lengthSec = (float) std::atof (t[14].c_str()); r.loudness = (float) std::atof (t[15].c_str());
         r.keyFromName = t[16].size() > 0 && t[16][0] == '1'; r.typeFromName = t[16].size() > 1 && t[16][1] == '1';
-        if (e.analysed) ss::refreshFromName (r, t[1]);          // newer file-name rules apply to the saved library too
+        if (t.size() >= 21) { r.onsets = std::atoi (t[17].c_str()); r.tailDb = (float) std::atof (t[18].c_str()); r.isLoop = t[19] == "1"; r.loopScore = (float) std::atof (t[20].c_str()); }
+        if (e.analysed) { if (ss::refreshFromName (r, t[1])) e.analysed = false; else ss::classifyShape (r, t[1]); }   // newer rules apply to the saved library too
         loaded.push_back (std::move (e));
     }
     const ScopedLock sl (lock);

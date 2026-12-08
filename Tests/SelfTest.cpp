@@ -118,6 +118,28 @@ int main()
             check (ok, std::string ("Key tag: ") + k.name, f ? keyLabel (pc, q) : "none");
         }
     }
+    {   // one-shot vs loop
+        auto beatLoop = [&] (double len, double bpm)
+        {
+            std::vector<float> v ((size_t) (len * SR)); const double beat = 60.0 / bpm;
+            for (size_t i = 0; i < v.size(); ++i) { const double t = std::fmod (i / SR, beat / 2); v[i] = (float) (0.6 * std::sin (2 * PI * 60 * t) * std::exp (-t / 0.05) + 0.1 * nd (rng) * std::exp (-t / 0.02)); }
+            return v;
+        };
+        auto shape = [&] (const std::vector<float>& v, const std::string& name, double totalLen = -1)
+        {
+            const double tl = totalLen > 0 ? totalLen : v.size() / SR;
+            return analyse (v.data(), (int) std::min<size_t> (v.size(), (size_t) (SR * 4)), SR, tl, "/S/Pack/" + name, -14.0f);
+        };
+        auto c = [] (bool want, const Result& r, const std::string& n) { char b[64]; std::snprintf (b, sizeof b, "%s (score %.1f, %d hits)", r.isLoop ? "LOOP" : "ONE-SHOT", r.loopScore, r.onsets); check (r.isLoop == want, n, b); };
+        c (false, run (tone ({ 36 }, 0.5, 0.001, 0.1), "Kick_01.wav"), "Kick_01 (0.5 s) -> one-shot");
+        c (true, shape (beatLoop (6.857, 140), "Drum Loop 140bpm.wav"), "Drum Loop 140bpm (4 bars) -> loop");
+        c (true, shape (beatLoop (8.0, 120), "untitled_x.wav"), "Unnamed 8 s, steady hits, ends loud -> loop");
+        c (false, run (tone ({ 55, 59, 62 }, 3.0, 0.3, 0.5), "untitled_y.wav"), "Unnamed 3 s chord fading out -> one-shot");
+        c (true, shape (beatLoop (7.619, 126), "SHV - C minor - 126 BPM - Percussion 7.wav"), "126 BPM percussion, 4 bars -> loop");
+        c (false, shape (beatLoop (2.0, 120), "Snare One Shot 3.wav"), "'One Shot' in the name -> one-shot");
+        check (bpmFromName ("/S/Melody Loop Cm 140bpm.wav") == 140 && bpmFromName ("/S/SHV - 126 BPM - x.wav") == 126 && bpmFromName ("/S/Kick 808.wav") == 0,
+               "BPM read from names (140bpm, 126 BPM, none)", "");
+    }
     {   // bare note letters at the end of names
         struct B { const char* n; int pc; };
         const B bs[] = { { "Abletunes - 808 20 E.wav", 4 }, { "[Dr. Ushuu] - Avant - Sub Shot 10 - D.wav", 2 }, { "Bass_F#.wav", 6 },

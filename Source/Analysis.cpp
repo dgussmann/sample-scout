@@ -104,10 +104,104 @@ int bareNoteFromName (const std::string& fileName)
     return ((pc % 12) + 12) % 12;
 }
 
-void refreshFromName (Result& r, const std::string& path)
+int bpmFromName (const std::string& path)
+{
+    // "140bpm", "140 BPM", "bpm140", "_140_" right next to "bpm" ... in the file name or its folder
+    const std::string low = lower (path);
+    for (size_t p = low.find ("bpm"); p != std::string::npos; p = low.find ("bpm", p + 3))
+    {
+        size_t i = p; while (i > 0 && (low[i - 1] == ' ' || low[i - 1] == '_' || low[i - 1] == '-')) --i;
+        size_t j = i; while (j > 0 && std::isdigit ((unsigned char) low[j - 1])) --j;
+        if (j < i) { const int v = std::atoi (low.substr (j, i - j).c_str()); if (v >= 55 && v <= 210) return v; }
+        size_t k = p + 3; while (k < low.size() && (low[k] == ' ' || low[k] == '_' || low[k] == '-')) ++k;
+        size_t e = k; while (e < low.size() && std::isdigit ((unsigned char) low[e])) ++e;
+        if (e > k) { const int v = std::atoi (low.substr (k, e - k).c_str()); if (v >= 55 && v <= 210) return v; }
+    }
+    return 0;
+}
+
+void classifyShape (Result& r, const std::string& path)
+{
+    std::string file = path, folder;
+    const auto slash = path.find_last_of ("/\\");
+    if (slash != std::string::npos) { file = path.substr (slash + 1); folder = path.substr (0, slash); }
+    const auto fslash = folder.find_last_of ("/\\");
+    const std::string parent = fslash == std::string::npos ? folder : folder.substr (fslash + 1);
+    const auto ft = tokens (file), pt = tokens (parent);
+    const std::string fl = lower (file), pl = lower (parent);
+    auto has = [] (const std::vector<std::string>& t, std::initializer_list<const char*> w) { for (auto& x : t) for (auto k : w) if (x == k) return true; return false; };
+    auto contains = [] (const std::string& s, std::initializer_list<const char*> w) { for (auto k : w) if (s.find (k) != std::string::npos) return true; return false; };
+
+    float score = 0;
+    // 1. name and folder
+    const bool loopWord = has (ft, { "loop", "loops", "lp", "groove", "grooves", "break", "breaks", "beat", "beats", "riff", "phrase", "progression", "prog", "melody", "top" })
+                          || contains (fl, { "loop", "groove", "break" });
+    const bool shotWord = has (ft, { "shot", "shots", "oneshot", "oneshots", "hit", "hits", "single", "os", "stab", "stabs", "one" })
+                          || contains (fl, { "one shot", "one-shot", "oneshot", "one_shot" });
+    if (loopWord) score += 3;
+    if (shotWord) score -= 3;
+    if (contains (pl, { "loop", "groove", "break" })) score += 1.5f;
+    if (contains (pl, { "one shot", "one-shot", "oneshot", "one_shot", "shots", "hits", "drum kit", "kit" })) score -= 1.5f;
+    const int bpm = bpmFromName (file) > 0 ? bpmFromName (file) : bpmFromName (parent);
+    if (bpm > 0 && bpmFromName (file) > 0) score += 1.5f;      // a tempo in the file name: tempo-synced content
+    if (r.type == MLoop || r.type == DLoop) score += 2;
+    if (r.type == FX && ! loopWord) score -= 2.5f;             // risers / impacts end loud but are one-shots
+
+    // 2. length
+    const float L = r.lengthSec;
+    if (L > 0)
+    {
+        if (L < 1.0f) score -= 3;
+        else if (L < 2.5f) score -= 1;
+        else if (L > 12.0f) score += 2;
+        else if (L > 6.0f) score += 1;
+    }
+    // 3. bar fit: whole bars at the named tempo, or exactly 1/2/4/8/16 bars at a whole-number tempo
+    if (L > 1.2f)
+    {
+        if (bpm > 0)
+        {
+            const double bars = L * bpm / 240.0, nearest = std::round (bars);
+            if (nearest >= 1 && std::fabs (bars - nearest) < 0.03 * nearest) score += 2; else score -= 0.5f;
+        }
+        else
+        {
+            bool fit = false;
+            for (int b : { 1, 2, 4, 8, 16 })
+            {
+                const double t = b * 240.0 / L;                      // tempo that would make L exactly b bars
+                if (t >= 70 && t <= 180 && std::fabs (t - std::round (t)) < 0.03) fit = true;
+            }
+            if (fit) score += 1;
+        }
+    }
+    // 4. the ending: loops are cut while still sounding, one-shots fade to silence
+    if (r.tailDb < 50)
+    {
+        if (r.tailDb > -12) score += 1.5f;
+        else if (r.tailDb < -30) score -= 1.5f;
+    }
+    // 5. hits
+    if (r.onsets >= 0 && L > 1.5f)
+    {
+        if (r.onsets >= 6) score += 1;
+        else if (r.onsets <= 1) score -= 1;
+    }
+    r.loopScore = score;
+    r.isLoop = score > 0.5f;
+    if (r.isLoop && r.type2 == NoType2) r.type2 = Loop;
+    if (! r.isLoop && r.type2 == Loop && r.type != MLoop && r.type != DLoop) r.type2 = NoType2;
+}
+
+bool refreshFromName (Result& r, const std::string& path)
 {
     int t2 = 0;
-    if (r.typeFromName) { const int t = typeFromName (path, t2); if (t >= 0) r.type = t; }
+    if (r.typeFromName)
+    {
+        const int t = typeFromName (path, t2);
+        if (t >= 0) r.type = t;
+        else { r.typeFromName = false; return true; }        // the name no longer decides it: needs the audio again
+    }
     if (! r.keyFromName && ! isDrumType (r.type))
     {
         const int pc = bareNoteFromName (path);
@@ -125,6 +219,7 @@ void refreshFromName (Result& r, const std::string& path)
         }
     }
     if (isDrumType (r.type) && ! r.keyFromName) { r.rootMidi = -1; r.rootPc = -1; r.keyPc = -1; r.keyQuality = NoPitch; }
+    return false;
 }
 
 const char* typeName (int t) { return kTypeNames[std::clamp (t, 0, NumTypes - 1)]; }
@@ -332,7 +427,7 @@ bool keyFromName (const std::string& fileName, int& rootPc, int& quality)
 }
 
 //==============================================================================
-Result analyse (const float* x, int n, double sr, double totalLen, const std::string& path)
+Result analyse (const float* x, int n, double sr, double totalLen, const std::string& path, float tailRmsDb)
 {
     Result r;
     r.lengthSec = (float) totalLen;
@@ -345,6 +440,16 @@ Result analyse (const float* x, int n, double sr, double totalLen, const std::st
     const float* a = x + s0; const int m = n - s0;
 
     { const float* ch[1] { a }; r.loudness = integratedLoudness (ch, 1, m, sr) + 3.01f; }   // mono-in-both-channels equivalent
+    {   // level of the very end of the file, relative to its loudness
+        float tail = tailRmsDb;
+        if (tail > 0 && totalLen <= (n / sr) + 0.05)
+        {
+            const int k = std::max (1, std::min ((int) (sr * 0.4), m / 5));
+            double e = 0; for (int i = m - k; i < m; ++i) e += (double) a[i] * a[i];
+            tail = (float) (10 * std::log10 (e / std::max (1, k) + 1e-12));
+        }
+        if (tail < 50) r.tailDb = tail - r.loudness;
+    }
 
     // 10 ms RMS envelope
     const int hopE = std::max (1, (int) (sr * 0.01));
@@ -364,6 +469,18 @@ Result analyse (const float* x, int n, double sr, double totalLen, const std::st
     int last = (int) env.size() - 1; while (last > 0 && env[(size_t) last] < envPeak * 0.001f) --last;
     const float effLen = std::min ((float) totalLen, (last + 1) * 0.01f + s0 / (float) sr);
     const bool truncated = totalLen > (n / sr) + 0.05;
+
+    // hits: the 10 ms envelope jumps > 2x above its recent minimum, above -30 dB of the peak, at least 90 ms apart
+    {
+        int hits = 0, lastHit = -100;
+        for (int i = 1; i < (int) env.size(); ++i)
+        {
+            float lo = env[(size_t) i - 1];
+            for (int k = std::max (0, i - 5); k < i; ++k) lo = std::min (lo, env[(size_t) k]);
+            if (env[(size_t) i] > envPeak * 0.0316f && env[(size_t) i] > 2.0f * lo + 1e-6f && i - lastHit >= 9) { ++hits; lastHit = i; }
+        }
+        r.onsets = std::max (1, hits);
+    }
 
     // spectrum features over the first 0.75 s
     const int N = 4096;
@@ -546,6 +663,7 @@ Result analyse (const float* x, int n, double sr, double totalLen, const std::st
         if (! r.keyFromName) { r.rootMidi = -1; r.rootPc = -1; r.keyPc = -1; r.keyQuality = NoPitch; if (r.type2 == Chord) r.type2 = NoType2; }
     if ((r.type == MLoop || r.type == DLoop) && r.type2 == NoType2) r.type2 = Loop;
     refreshFromName (r, path);
+    classifyShape (r, path);
     (void) truncated;
     return r;
 }

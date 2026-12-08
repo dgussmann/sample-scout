@@ -24,11 +24,21 @@ struct Result
     float lengthSec = 0;          // full file length
     float loudness = -70;         // integrated LUFS of the analysed part
     bool keyFromName = false, typeFromName = false;
+    // one-shot vs loop
+    int   onsets = -1;            // separate hits in the first ~4 s (-1 = unknown)
+    float tailDb = 99;            // level of the file's last 0.4 s relative to its loudness (99 = unknown)
+    bool  isLoop = false;
+    float loopScore = 0;          // > 0 means loop; the size says how sure
 };
 
 // mono: the start of the file (up to ~4 s), sampleRate, totalLengthSec: whole file length,
 // path: full path (file and folder names are used as hints).
-Result analyse (const float* mono, int n, double sampleRate, double totalLengthSec, const std::string& path);
+// tailRmsDb: RMS level (dBFS) of the file's last 0.4 s when the file is longer than the analysed part (99 = unknown)
+Result analyse (const float* mono, int n, double sampleRate, double totalLengthSec, const std::string& path, float tailRmsDb = 99);
+
+// One-shot or loop, from the name, folder, length, bar fit, ending and hit count
+void  classifyShape (Result&, const std::string& path);
+int   bpmFromName (const std::string& path);   // 0 if none
 
 // Individual measurements, exposed for tests
 float integratedLoudness (const float* const* ch, int numCh, int n, double sr);
@@ -38,5 +48,6 @@ bool  keyFromName (const std::string& fileName, int& rootPc, int& quality);
 int   bareNoteFromName (const std::string& fileName);                      // "808 20 E" -> 4, -1 if none
 bool  isDrumType (int type);
 // Re-apply the file-name rules to a stored result (used when the rules improve, without re-reading audio)
-void  refreshFromName (Result&, const std::string& path);
+// returns true when the result can't be refreshed from the name alone and the audio should be analysed again
+bool  refreshFromName (Result&, const std::string& path);
 }

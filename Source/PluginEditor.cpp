@@ -233,7 +233,8 @@ SampleScoutEditor::SampleScoutEditor (SampleScoutProcessor& p)
     for (int k = 0; k < 12; ++k) keyBox.addItem (kKeys[k], k + 3);
     qualityBox.addItemList ({ "Major / minor / note", "Single note", "Major", "Minor" }, 1);
     lengthBox.addItemList ({ "Any length", "Under 1 s", "Under 4 s", "Over 4 s" }, 1);
-    for (auto* c : { &typeBox, &keyBox, &qualityBox, &lengthBox })
+    shapeBox.addItemList ({ "One-shots & loops", "One-shots", "Loops" }, 1);
+    for (auto* c : { &typeBox, &keyBox, &qualityBox, &lengthBox, &shapeBox })
     {
         c->setSelectedId (1, dontSendNotification);
         c->onChange = [this] { refilter (false); };
@@ -244,13 +245,16 @@ SampleScoutEditor::SampleScoutEditor (SampleScoutProcessor& p)
     clearBtn.onClick = [this]
     {
         search.clear();
-        for (auto* c : { &typeBox, &keyBox, &qualityBox, &lengthBox }) c->setSelectedId (1, dontSendNotification);
+        for (auto* c : { &typeBox, &keyBox, &qualityBox, &lengthBox, &shapeBox }) c->setSelectedId (1, dontSendNotification);
         chordsOnly.setToggleState (false, dontSendNotification);
         refilter (false);
     };
     addAndMakeVisible (clearBtn);
     for (auto* l : { &countLabel, &statusLabel, &infoLabel }) { l->setFont (FontOptions (12.0f)); addAndMakeVisible (*l); }
     countLabel.setColour (Label::textColourId, kDim);
+    resultLabel.setFont (FontOptions (15.0f, Font::bold));
+    resultLabel.setColour (Label::textColourId, kAccent);
+    addAndMakeVisible (resultLabel);
     statusLabel.setColour (Label::textColourId, kDim);
     infoLabel.setFont (FontOptions (14.0f, Font::bold));
 
@@ -328,6 +332,7 @@ void SampleScoutEditor::refilter (bool keepSelection)
     f.quality = qualityBox.getSelectedId() - 1;
     f.length = lengthBox.getSelectedId() - 1;
     f.chordsOnly = chordsOnly.getToggleState();
+    f.shape = shapeBox.getSelectedId() - 1;
     f.songPc = (int) proc.apvts.getRawParameterValue ("songKey")->load();
     f.songMinor = proc.apvts.getRawParameterValue ("songScale")->load() > 0.5f;
 
@@ -347,6 +352,22 @@ void SampleScoutEditor::refilter (bool keepSelection)
     suppressSelection = false;
     table.repaint();
     countLabel.setText (String (rows.size()) + " of " + String (proc.library->size()) + " samples", dontSendNotification);
+    {   // "34 samples · BASS · key D · one-shots"
+        StringArray parts;
+        const int n = (int) rows.size();
+        parts.add (String (n) + (n == 1 ? " sample" : " samples"));
+        if (f.type >= 0) parts.add (ss::typeName (f.type));
+        if (f.chordsOnly) parts.add ("chords");
+        if (f.keyPc >= 0) parts.add ("key " + kKeys[f.keyPc]);
+        if (f.keyPc == -2) parts.add ("in " + kKeys[f.songPc] + (f.songMinor ? " minor" : " major"));
+        if (f.quality == 1) parts.add ("single notes"); else if (f.quality == 2) parts.add ("major"); else if (f.quality == 3) parts.add ("minor");
+        if (f.length > 0) parts.add (lengthBox.getText().toLowerCase());
+        if (f.shape == 1) parts.add ("one-shots"); else if (f.shape == 2) parts.add ("loops");
+        if (f.favouritesOnly) parts.add ("favourites");
+        else if (f.folderPrefix.isNotEmpty()) parts.add ("in " + File (folders[folderRow - 2]).getFileName());
+        if (f.search.trim().isNotEmpty()) parts.add (String::fromUTF8 ("\xe2\x80\x9c") + f.search.trim() + String::fromUTF8 ("\xe2\x80\x9d"));
+        resultLabel.setText (parts.joinIntoString (String::fromUTF8 ("  \xc2\xb7  ")), dontSendNotification);
+    }
     lastRefilter = Time::getMillisecondCounterHiRes();
 }
 
@@ -363,7 +384,9 @@ void SampleScoutEditor::timerCallback()
     String s;
     if (lib.scanning)
     {
-        if (lib.toAnalyse > 0)
+        if (lib.tailPassRunning)
+            s << "Checking one-shot / loop endings " << String (lib.analysedCount.load()) << " / " << String (lib.toAnalyse.load());
+        else if (lib.toAnalyse > 0)
             s << "Analysing " << String (jmin (lib.analysedCount.load(), lib.total.load())) << " / " << String (lib.total.load())
               << " samples - you can browse while this runs";
         else s << "Scanning folders... " << String (lib.total.load()) << " samples found";
@@ -530,14 +553,17 @@ void SampleScoutEditor::resized()
 
     top.removeFromLeft (10);
     auto bar = top.removeFromTop (28);
-    search.setBounds (bar.removeFromLeft (jmax (160, bar.getWidth() - 640))); bar.removeFromLeft (6);
+    search.setBounds (bar.removeFromLeft (jmax (150, bar.getWidth() - 790))); bar.removeFromLeft (6);
     typeBox.setBounds (bar.removeFromLeft (104)); bar.removeFromLeft (4);
     keyBox.setBounds (bar.removeFromLeft (104)); bar.removeFromLeft (4);
     qualityBox.setBounds (bar.removeFromLeft (150)); bar.removeFromLeft (4);
     lengthBox.setBounds (bar.removeFromLeft (100)); bar.removeFromLeft (4);
+    shapeBox.setBounds (bar.removeFromLeft (146)); bar.removeFromLeft (4);
     chordsOnly.setBounds (bar.removeFromLeft (70));
     clearBtn.setBounds (bar.removeFromRight (56));
     top.removeFromTop (4);
+    resultLabel.setBounds (top.removeFromTop (24));
+    top.removeFromTop (2);
     countLabel.setBounds (top.removeFromBottom (18));
     table.setBounds (top);
 
