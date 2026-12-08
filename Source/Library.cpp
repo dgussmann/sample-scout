@@ -198,17 +198,18 @@ float Library::rmsDb (AudioFormatReader& r, int64 start, int len)
     return (float) (10 * std::log10 (e / len + 1e-12));
 }
 
-float Library::laterRmsDb (AudioFormatReader& r)
+std::vector<float> Library::laterReadings (AudioFormatReader& r)
 {
+    // 24 short readings (0.1 s) spread over everything after the first 4 s, in time order
+    std::vector<float> out;
     const double sr = r.sampleRate, L = r.lengthInSamples / sr;
-    if (L <= 4.5) return 99;
-    float best = -200;
-    for (int p = 0; p < 8; ++p)
+    if (L <= 4.5) return out;
+    for (int p = 0; p < 24; ++p)
     {
-        const double t0 = 4.0 + (L - 4.4 - 0.25) * p / 7.0;
-        best = jmax (best, rmsDb (r, (int64) (t0 * sr), (int) (0.25 * sr)));
+        const double t0 = 4.0 + (L - 4.4 - 0.1) * p / 23.0;
+        out.push_back (rmsDb (r, (int64) (t0 * sr), (int) (0.1 * sr)));
     }
-    return best;
+    return out;
 }
 
 float Library::tailRmsDb (AudioFormatReader& r)
@@ -246,8 +247,9 @@ ss::Result Library::analyseFile (AudioFormatManager& fm, const File& file, bool&
     }
     ok = true;
     const float tail = total > n ? tailRmsDb (*r) : 99.0f;
-    const float later = laterRmsDb (*r);
-    return ss::analyse (mono.data(), n, sr, (double) total / sr, file.getFullPathName().toStdString(), tail, later);
+    const auto readings = laterReadings (*r);
+    float later = 99; for (float v : readings) later = later > 50 ? v : jmax (later, v);
+    return ss::analyse (mono.data(), n, sr, (double) total / sr, file.getFullPathName().toStdString(), tail, later, &readings);
 }
 
 void Library::run()
@@ -290,7 +292,7 @@ void Library::tailPass()
         for (int i = 0; i < (int) entries.size(); ++i)
         {
             const auto& e = entries[(size_t) i];
-            if (e.analysed && ! e.missing && ((e.res.tailDb > 50 && e.res.lengthSec > 4.0f) || (e.res.laterDb > 50 && e.res.lengthSec > 4.5f)))
+            if (e.analysed && ! e.missing && ((e.res.tailDb > 50 && e.res.lengthSec > 4.0f) || (e.res.reattacks < 0 && e.res.lengthSec > 4.5f)))
                 todo.push_back (i);
         }
     }
@@ -302,10 +304,12 @@ void Library::tailPass()
         String path;
         { const ScopedLock sl (lock); if (todo[k] < (int) entries.size()) path = entries[(size_t) todo[k]].path; }
         float tail = 99, later = 99, winEnd = 99;
+        std::vector<float> readings;
         if (std::unique_ptr<AudioFormatReader> r { fm.createReaderFor (File (path)) })
         {
             tail = tailRmsDb (*r);
-            later = laterRmsDb (*r);
+            readings = laterReadings (*r);
+            for (float v : readings) later = later > 50 ? v : jmax (later, v);
             const int64 n = jmin<int64> (r->lengthInSamples, (int64) (r->sampleRate * 4.0));
             winEnd = rmsDb (*r, n - (int64) (r->sampleRate * 0.25), (int) (r->sampleRate * 0.25));
         }
@@ -319,6 +323,8 @@ void Library::tailPass()
                 {
                     res.laterDb = later < 50 ? later - res.loudness : -99.0f;
                     res.windowEndDb = winEnd < 50 ? winEnd - res.loudness : -99.0f;
+                    std::vector<float> rel; for (float v : readings) rel.push_back (v - res.loudness);
+                    res.reattacks = rel.empty() ? 0 : ss::countReattacks (res.windowEndDb, rel);
                 }
                 ss::classifyShape (res, path.toStdString());
             }
@@ -454,7 +460,7 @@ void Library::save()
     {
         const ScopedLock sl (lock);
         out.reserve (entries.size() * 220 + 1024);
-        out += "SSLIB3\n";
+        out += "SSLIB4\n";
         for (auto& f : folders) { out += "F\t"; out += f.toStdString(); out += "\n"; }
         n = (int) entries.size();
         dirty = false;
@@ -468,10 +474,10 @@ void Library::save()
             const auto& e = entries[(size_t) i];
             const auto& r = e.res;
             out += "E\t"; out += e.path.toStdString();
-            std::snprintf (num, sizeof num, "\t%lld\t%lld\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.3f\t%.1f\t%d%d\t%d\t%.1f\t%d\t%.1f\t%.1f\t%.1f\n",
+            std::snprintf (num, sizeof num, "\t%lld\t%lld\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.3f\t%.1f\t%d%d\t%d\t%.1f\t%d\t%.1f\t%.1f\t%.1f\t%d\n",
                            (long long) e.size, (long long) e.mtime, (int) e.analysed, (int) e.favourite, e.typeOverride, e.type2Override,
                            r.type, r.type2, r.rootMidi, r.keyPc, r.keyQuality, r.pitchConfidence, r.lengthSec, r.loudness,
-                           (int) r.keyFromName, (int) r.typeFromName, r.onsets, r.tailDb, (int) r.isLoop, r.loopScore, r.windowEndDb, r.laterDb);
+                           (int) r.keyFromName, (int) r.typeFromName, r.onsets, r.tailDb, (int) r.isLoop, r.loopScore, r.windowEndDb, r.laterDb, r.reattacks);
             out += num;
         }
     }
@@ -499,7 +505,7 @@ void Library::load()
     const char* end = p + mb.getSize();
     auto nextLine = [&] (std::string& line) { if (p >= end) return false; const char* q = (const char*) std::memchr (p, '\n', (size_t) (end - p)); if (! q) q = end; line.assign (p, q); p = q + 1; return true; };
     std::string line;
-    if (! nextLine (line) || (line != "SSLIB1" && line != "SSLIB2" && line != "SSLIB3")) return;
+    if (! nextLine (line) || (line != "SSLIB1" && line != "SSLIB2" && line != "SSLIB3" && line != "SSLIB4")) return;
     std::vector<Entry> loaded; StringArray dirs;
     std::vector<std::string> t; t.reserve (20);
     while (nextLine (line))
@@ -525,6 +531,7 @@ void Library::load()
         r.keyFromName = t[16].size() > 0 && t[16][0] == '1'; r.typeFromName = t[16].size() > 1 && t[16][1] == '1';
         if (t.size() >= 21) { r.onsets = std::atoi (t[17].c_str()); r.tailDb = (float) std::atof (t[18].c_str()); r.isLoop = t[19] == "1"; r.loopScore = (float) std::atof (t[20].c_str()); }
         if (t.size() >= 23) { r.windowEndDb = (float) std::atof (t[21].c_str()); r.laterDb = (float) std::atof (t[22].c_str()); }
+        if (t.size() >= 24) r.reattacks = std::atoi (t[23].c_str());
         if (e.analysed) { if (ss::refreshFromName (r, t[1])) e.analysed = false; else ss::classifyShape (r, t[1]); }   // newer rules apply to the saved library too
         loaded.push_back (std::move (e));
     }

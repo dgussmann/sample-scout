@@ -29,6 +29,7 @@ struct Result
     float tailDb = 99;            // level of the file's last 0.4 s relative to its loudness (99 = unknown)
     float windowEndDb = 99;       // level at the end of the analysed first 4 s (relative to loudness)
     float laterDb = 99;           // loudest short reading taken after the first 4 s (relative to loudness)
+    int   reattacks = -1;         // times the sound goes silent and then hits loud again after the first 4 s (-1 = unknown)
     bool  isLoop = false;
     float loopScore = 0;          // > 0 means loop; the size says how sure
 };
@@ -38,7 +39,9 @@ struct Result
 // For files longer than the analysed part (all levels RMS dBFS, 99 = unknown):
 // tailRmsDb: the last 0.4 s; laterRmsDb: the loudest of a few short readings spread over the rest of the file
 Result analyse (const float* mono, int n, double sampleRate, double totalLengthSec, const std::string& path,
-                float tailRmsDb = 99, float laterRmsDb = 99);
+                float tailRmsDb = 99, float laterRmsDb = 99, const std::vector<float>* laterReadings = nullptr);
+// counts silent -> loud transitions in a sequence of levels (dB relative to loudness), starting from 'start'
+int   countReattacks (float start, const std::vector<float>& levelsRel);
 // numbers in a name that could be a tempo (60..200), e.g. "137_Em_Sub_Bass" -> 137
 std::vector<int> tempoCandidates (const std::string& path);
 

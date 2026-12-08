@@ -150,8 +150,9 @@ int main()
             const double L = v.size() / SR;
             float tail = 99, later = 99;
             if (L > 4.05) { const size_t k = (size_t) std::min (SR * 0.4, v.size() / 5.0); tail = rms (v.size() - k, k); }
-            if (L > 4.5) { later = -200; for (int p = 0; p < 8; ++p) { const double t0 = 4.0 + (L - 4.4 - 0.25) * p / 7.0; later = std::max (later, rms ((size_t) (t0 * SR), (size_t) (0.25 * SR))); } }
-            return analyse (v.data(), (int) std::min<size_t> (v.size(), (size_t) (SR * 4)), SR, L, "/S/Pack/" + name, tail, later);
+            std::vector<float> rd;
+            if (L > 4.5) { later = -200; for (int p = 0; p < 24; ++p) { const double t0 = 4.0 + (L - 4.4 - 0.1) * p / 23.0; rd.push_back (rms ((size_t) (t0 * SR), (size_t) (0.1 * SR))); later = std::max (later, rd.back()); } }
+            return analyse (v.data(), (int) std::min<size_t> (v.size(), (size_t) (SR * 4)), SR, L, "/S/Pack/" + name, tail, later, &rd);
         };
         auto hits808 = [&] (double len, int n)
         {   // n separate 808 hits with silence between them
@@ -172,6 +173,18 @@ int main()
             c (true, r, "17-Audio 0008 [..130808] (14.8 s of hits) -> loop");
             r.type = Bass808; classifyShape (r, "/S/Pack/17-Audio 0008 [2025-05-19 130808].wav");
             c (true, r, "  ...still a loop even when typed 808");
+        }
+        {   // 43.5 s of separate bass hits with silence between (e.g. "73 - Electric Dub Bass - ...")
+            std::vector<float> v ((size_t) (43.5 * SR), 0.0f);
+            for (double st : { 1.0, 3.0, 7.0, 10.0, 14.0, 17.0, 21.0, 24.0, 28.0, 31.0, 35.0, 38.0, 41.0 })
+            { double ph = 0; for (size_t i = 0; i < (size_t) (1.2 * SR); ++i) { const double t = i / SR; ph += 2 * PI * hz (30) / SR; const size_t k = (size_t) (st * SR) + i; if (k < v.size()) v[k] = (float) (0.8 * std::sin (ph) * std::exp (-t / 0.3)); } }
+            c (true, full (v, "73 - Electric Dub Bass - Electric House Bass - Synth Sub Bass.wav"), "43.5 s of separate bass hits with gaps -> loop");
+        }
+        {   // a 1.43 s DAW recording with several 808 notes
+            std::vector<float> v ((size_t) (1.43 * SR), 0.0f);
+            for (double st : { 0.0, 0.25, 0.55, 0.9, 1.1 })
+            { double ph = 0; for (size_t i = 0; i < (size_t) (0.22 * SR); ++i) { const double t = i / SR; ph += 2 * PI * hz (30) / SR; const size_t k = (size_t) (st * SR) + i; if (k < v.size()) v[k] = (float) (0.8 * std::tanh (2 * std::sin (ph)) * std::exp (-t / 0.15)); } }
+            c (true, full (v, "16-Audio 0004 [2025-11-06 191556].wav"), "16-Audio 0004 [..] 1.43 s, 5 notes -> loop");
         }
         c (false, full (sustain (8.0), "808 - Diablo.wav"), "808 ringing for 8 s (named 808), full file -> one-shot");
         c (false, full (sustain (6.0), "808 Long 140.wav"), "808 'Long 140' ringing 6 s (not whole bars) -> one-shot");

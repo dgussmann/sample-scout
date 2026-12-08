@@ -104,6 +104,17 @@ int bareNoteFromName (const std::string& fileName)
     return ((pc % 12) + 12) % 12;
 }
 
+int countReattacks (float start, const std::vector<float>& rel)
+{
+    int n = 0; bool silent = start < -40;
+    for (float v : rel)
+    {
+        if (v < -40) silent = true;
+        else if (v > -20 && silent) { ++n; silent = false; }
+    }
+    return n;
+}
+
 std::vector<int> tempoCandidates (const std::string& path)
 {
     std::string file = path;
@@ -163,6 +174,15 @@ void classifyShape (Result& r, const std::string& path)
     if (bpm > 0 && bpmFromName (file) > 0) score += 1.5f;      // a tempo in the file name: tempo-synced content
     if (r.type == MLoop || r.type == DLoop) score += 2;
     if (r.type == FX && ! loopWord) score -= 2.5f;             // risers / impacts end loud but are one-shots
+    // audio recorded or bounced in a DAW ("16-Audio 0004 [2025-11-06 191556]", "Recorded", "Consolidated", "Freeze")
+    {
+        bool recording = false;
+        for (size_t i = 0; i + 1 < ft.size(); ++i)
+            if (ft[i] == "audio" && std::isdigit ((unsigned char) ft[i + 1][0])) recording = true;
+        if (file.find ('[') != std::string::npos && file.find (']') != std::string::npos && fl.find ("20") != std::string::npos && fl.find ("audio") != std::string::npos) recording = true;
+        if (contains (pl, { "recorded", "consolidated", "freeze", "bounce", "bounced", "recording" })) recording = true;
+        if (recording && ! shotWord) score += 2;
+    }
 
     // 2. length
     const float L = r.lengthSec;
@@ -213,10 +233,17 @@ void classifyShape (Result& r, const std::string& path)
         else if (r.tailDb < -30) score -= 1.5f;
     }
     // 5. a sound that dies away and hits loud again later is a pattern, not one sound
-    if (r.laterDb < 50 && r.windowEndDb < 50 && r.laterDb > -20 && r.laterDb > r.windowEndDb + 15)
+    if ((r.laterDb < 50 && r.windowEndDb < 50 && r.laterDb > -20 && r.laterDb > r.windowEndDb + 15) || r.reattacks >= 1)
     { score += 3; strong = true; }
-    // 6. many separate hits across a long file is a pattern
-    if (r.onsets >= 8 && L > 4.0f && ! shotWord) { score += 2; strong = true; }
+    // 6. many separate hits is a pattern (not for FX: risers pulse; not for drum one-shots: rolls and flams)
+    //    hits closer than ~150 ms apart are wobble / tremolo / a roll inside one sound, not separate notes
+    const float hitRate = r.onsets > 0 ? r.onsets / std::max (0.5f, std::min (L, 4.0f)) : 0.0f;
+    const bool shotFolder = contains (pl, { "one shot", "one-shot", "oneshot", "one_shot", "shots", "hits" });
+    if (r.type != FX && ! shotWord && hitRate <= 6.0f)
+    {
+        if (r.onsets >= 8 && L > 4.0f) { score += 2; strong = true; }
+        else if (r.onsets >= 4 && L > 1.0f && ! isDrumType (r.type) && ! shotFolder) { score += 2.5f; strong = true; }   // several notes: a riff
+    }
     // 7. hits in the first 4 s (only meaningful when nothing above already shows a pattern)
     if (! strong)
     {
@@ -469,7 +496,8 @@ bool keyFromName (const std::string& fileName, int& rootPc, int& quality)
 }
 
 //==============================================================================
-Result analyse (const float* x, int n, double sr, double totalLen, const std::string& path, float tailRmsDb, float laterRmsDb)
+Result analyse (const float* x, int n, double sr, double totalLen, const std::string& path, float tailRmsDb, float laterRmsDb,
+                const std::vector<float>* laterReadings)
 {
     Result r;
     r.lengthSec = (float) totalLen;
@@ -497,6 +525,11 @@ Result analyse (const float* x, int n, double sr, double totalLen, const std::st
             double e2 = 0; for (int i = m - k2; i < m; ++i) e2 += (double) a[i] * a[i];
             r.windowEndDb = (float) (10 * std::log10 (e2 / std::max (1, k2) + 1e-12)) - r.loudness;
             if (laterRmsDb < 50) r.laterDb = laterRmsDb - r.loudness;
+            if (laterReadings != nullptr && ! laterReadings->empty())
+            {
+                std::vector<float> rel; for (float v : *laterReadings) rel.push_back (v - r.loudness);
+                r.reattacks = countReattacks (r.windowEndDb, rel);
+            }
         }
     }
 
