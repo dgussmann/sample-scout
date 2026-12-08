@@ -12,7 +12,7 @@ struct Entry
     std::string sortName, sortFolder;     // lowercase copies for fast sorting
     std::string searchText;               // lowercase: every folder below the library folder + the file name
     juce::int64 size = 0, mtime = 0;
-    bool analysed = false, favourite = false, missing = false;
+    bool analysed = false, favourite = false, missing = false, abletonMade = false;
     int typeOverride = -1, type2Override = -1;
     ss::Result res;
     int type() const  { return typeOverride >= 0 ? typeOverride : res.type; }
@@ -27,7 +27,7 @@ struct Filter
     int quality = 0;                      // 0 any, 1 single note, 2 major, 3 minor
     int length = 0;                       // 0 any, 1 < 1 s, 2 < 4 s, 3 > 4 s
     int shape = 0;                        // 0 any, 1 one-shots, 2 loops
-    bool favouritesOnly = false, chordsOnly = false;
+    bool favouritesOnly = false, chordsOnly = false, hideAbleton = false;
     int songPc = 0; bool songMinor = true;
 };
 
@@ -42,7 +42,7 @@ public:
     void removeFolder (const juce::String&);
     void rescan();
 
-    std::vector<int> filter (const Filter&) const;
+    std::vector<int> filter (const Filter&, int* hiddenAbleton = nullptr) const;
     void sort (std::vector<int>& idx, int column, bool forward) const;   // 1 name, 2 type, 3 type2, 4 key, 5 length, 6 folder, 7 favourite
     Entry get (int index) const;                       // copy (thread-safe)
     int findPath (const juce::String& path) const;     // -1 if unknown

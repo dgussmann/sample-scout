@@ -76,6 +76,32 @@ struct Biquad
 };
 } // namespace
 
+bool isAbletonCreated (const std::string& path)
+{
+    const std::string p = lower (path);
+    // inside an Ableton project's sample folders, or Live's own recordings folder
+    for (auto k : { "/samples/recorded/", "/samples/processed/", "/samples/imported/", "/samples/freeze/", "/samples/consolidate",
+                    "/live recordings/", "/samples/collected/" })
+        if (p.find (k) != std::string::npos) return true;
+    // file names Live gives its own audio
+    std::string file = path;
+    const auto slash = path.find_last_of ("/\\");
+    if (slash != std::string::npos) file = path.substr (slash + 1);
+    const std::string f = lower (file);
+    if (f.rfind ("freeze ", 0) == 0 || f.rfind ("consolidate", 0) == 0 || f.rfind ("crop ", 0) == 0 || f.rfind ("reverse ", 0) == 0) return true;
+    // "16-Audio 0004 [2025-11-06 191556].wav", "3-Audio [2024-01-02 101010].aif", "2-1-Audio 0001.wav"
+    const auto a = f.find ("-audio");
+    if (a != std::string::npos && a > 0 && std::isdigit ((unsigned char) f[a - 1]))
+    {
+        const auto br = f.find ('[', a);
+        if (br != std::string::npos && br + 11 < f.size() && std::isdigit ((unsigned char) f[br + 1]) && f[br + 5] == '-') return true;
+        size_t i = a + 6; while (i < f.size() && f[i] == ' ') ++i;
+        size_t j = i; while (j < f.size() && std::isdigit ((unsigned char) f[j])) ++j;
+        if (j - i == 4) return true;
+    }
+    return false;
+}
+
 bool isDrumType (int t)
 {
     return t == Kick || t == Snare || t == Clap || t == Hat || t == Cymbal || t == Perc || t == DLoop;

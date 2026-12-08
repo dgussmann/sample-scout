@@ -113,8 +113,9 @@ static bool fitsSongKey (const Entry& e, int songPc, bool songMinor)
     return songTonic == sampleMinorTonic;                                 // same key signature
 }
 
-std::vector<int> Library::filter (const Filter& f) const
+std::vector<int> Library::filter (const Filter& f, int* hiddenAbleton) const
 {
+    int hidden = 0;
     StringArray words; words.addTokens (f.search.toLowerCase().replaceCharacter ('_', ' '), " ", "");
     words.removeEmptyStrings();
     std::vector<std::string> wordsStd;
@@ -126,6 +127,7 @@ std::vector<int> Library::filter (const Filter& f) const
     {
         const auto& e = entries[(size_t) i];
         if (f.folderPrefix.isNotEmpty() && ! e.path.startsWith (f.folderPrefix)) continue;
+        if (f.hideAbleton && e.abletonMade) { ++hidden; continue; }
         if (f.favouritesOnly && ! e.favourite) continue;
         if (f.type >= 0 && e.type() != f.type) continue;
         if (f.chordsOnly && e.type2() != ss::Chord) continue;
@@ -143,6 +145,7 @@ std::vector<int> Library::filter (const Filter& f) const
                 && ! String (ss::typeName (e.type())).equalsIgnoreCase (words[(int) wi])) { ok = false; break; }
         if (ok) out.push_back (i);
     }
+    if (hiddenAbleton != nullptr) *hiddenAbleton = hidden;
     return out;
 }
 
@@ -372,6 +375,7 @@ void Library::walkFolders()
             e.folder = f.getParentDirectory().getFileName(); e.size = sz; e.mtime = mt;
             e.sortName = e.name.toLowerCase().toStdString(); e.sortFolder = e.folder.toLowerCase().toStdString();
             e.searchText = makeSearchText (e.path, dirs);
+            e.abletonMade = ss::isAbletonCreated (key);
             byPath[key] = (int) entries.size();
             entries.push_back (std::move (e));
             total = (int) entries.size();
@@ -535,7 +539,7 @@ void Library::load()
         if (e.analysed) { if (ss::refreshFromName (r, t[1])) e.analysed = false; else ss::classifyShape (r, t[1]); }   // newer rules apply to the saved library too
         loaded.push_back (std::move (e));
     }
-    for (auto& e : loaded) e.searchText = makeSearchText (e.path, dirs);
+    for (auto& e : loaded) { e.searchText = makeSearchText (e.path, dirs); e.abletonMade = ss::isAbletonCreated (e.path.toStdString()); }
     const ScopedLock sl (lock);
     folders = dirs;
     entries = std::move (loaded);

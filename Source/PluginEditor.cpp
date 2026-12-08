@@ -241,6 +241,14 @@ SampleScoutEditor::SampleScoutEditor (SampleScoutProcessor& p)
         addAndMakeVisible (*c);
     }
     chordsOnly.onClick = [this] { refilter (false); };
+    hideAbleton.setTooltip ("Hide recordings, freezes, consolidated / processed and imported audio from Ableton projects");
+    hideAbleton.setToggleState ((bool) proc.apvts.state.getProperty ("hideAbleton", false), dontSendNotification);
+    hideAbleton.onClick = [this]
+    {
+        proc.apvts.state.setProperty ("hideAbleton", hideAbleton.getToggleState(), nullptr);
+        refilter (false);
+    };
+    addAndMakeVisible (hideAbleton);
     addAndMakeVisible (chordsOnly);
     clearBtn.onClick = [this]
     {
@@ -333,12 +341,14 @@ void SampleScoutEditor::refilter (bool keepSelection)
     f.length = lengthBox.getSelectedId() - 1;
     f.chordsOnly = chordsOnly.getToggleState();
     f.shape = shapeBox.getSelectedId() - 1;
+    f.hideAbleton = hideAbleton.getToggleState();
     f.songPc = (int) proc.apvts.getRawParameterValue ("songKey")->load();
     f.songMinor = proc.apvts.getRawParameterValue ("songScale")->load() > 0.5f;
 
     const auto sel = table.getSelectedRow();
     const int selIndex = isPositiveAndBelow (sel, (int) rows.size()) ? rows[(size_t) sel] : -1;
-    rows = proc.library->filter (f);
+    int hidden = 0;
+    rows = proc.library->filter (f, &hidden);
     proc.library->sort (rows, sortColumn, sortForward);
     suppressSelection = true;
     table.updateContent();
@@ -351,7 +361,8 @@ void SampleScoutEditor::refilter (bool keepSelection)
     else table.deselectAllRows();
     suppressSelection = false;
     table.repaint();
-    countLabel.setText (String (rows.size()) + " of " + String (proc.library->size()) + " samples", dontSendNotification);
+    countLabel.setText (String (rows.size()) + " of " + String (proc.library->size()) + " samples"
+                        + (f.hideAbleton ? "   (" + String (hidden) + " Ableton-made files hidden)" : String()), dontSendNotification);
     {   // "34 samples · BASS · key D · one-shots"
         StringArray parts;
         const int n = (int) rows.size();
@@ -549,6 +560,8 @@ void SampleScoutEditor::resized()
     rescan.setBounds (btns.removeFromLeft (54)); btns.removeFromLeft (3);
     removeFolder.setBounds (btns);
     lb.removeFromBottom (6);
+    hideAbleton.setBounds (lb.removeFromBottom (24));
+    lb.removeFromBottom (4);
     folderList.setBounds (lb);
 
     top.removeFromLeft (10);

@@ -88,7 +88,7 @@ private:
     juce::TextButton addFolder { "+ Add folder" }, rescan { "Rescan" }, removeFolder { "Remove" };
     juce::TextEditor search;
     juce::ComboBox typeBox, keyBox, qualityBox, lengthBox, shapeBox;
-    juce::ToggleButton chordsOnly { "Chords" };
+    juce::ToggleButton chordsOnly { "Chords" }, hideAbleton { "Hide Ableton-made audio" };
     juce::TextButton clearBtn { "Clear" };
     juce::Label countLabel, statusLabel, infoLabel, resultLabel;
     juce::TableListBox table;

@@ -56,6 +56,8 @@ int   typeFromName (const std::string& path, int& type2);                  // -1
 bool  keyFromName (const std::string& fileName, int& rootPc, int& quality);
 int   bareNoteFromName (const std::string& fileName);                      // "808 20 E" -> 4, -1 if none
 bool  isDrumType (int type);
+// audio Ableton Live made itself: recordings, freezes, consolidations, processed and imported copies in project folders
+bool  isAbletonCreated (const std::string& path);
 // Re-apply the file-name rules to a stored result (used when the rules improve, without re-reading audio)
 // returns true when the result can't be refreshed from the name alone and the audio should be analysed again
 bool  refreshFromName (Result&, const std::string& path);

@@ -194,6 +194,24 @@ int main()
         check (bpmFromName ("/S/Melody Loop Cm 140bpm.wav") == 140 && bpmFromName ("/S/SHV - 126 BPM - x.wav") == 126 && bpmFromName ("/S/Kick 808.wav") == 0,
                "BPM read from names (140bpm, 126 BPM, none)", "");
     }
+    {   // Ableton-made audio
+        struct A { const char* p; bool ableton; };
+        const A as[] = {
+            { "/Volumes/SAN DISK/Samples/My Beat Project/Samples/Recorded/16-Audio 0004 [2025-11-06 191556].wav", true },
+            { "/Volumes/SAN DISK/Samples/Dub Pack 27/Ableton/Dub Project/Samples/Imported/HiHat_Combo_1.wav", true },
+            { "/Users/me/Music/Ableton/Song Project/Samples/Processed/Freeze/Freeze 3-Bass.wav", true },
+            { "/Users/me/Music/Ableton/Song Project/Samples/Processed/Consolidate/Bass [2025-01-01 101010].wav", true },
+            { "/Users/me/Music/Ableton/Live Recordings/2025-02-03 Session/Samples/x.wav", true },
+            { "/Volumes/SAN DISK/Samples/Loose/17-Audio 0008 [2025-05-19 130808].wav", true },
+            { "/Volumes/SAN DISK/Samples/Kercha - FRAGMENTS/KR_FS_Synth One Shots/KR_FS_Synth_Keys_Fm.wav", false },
+            { "/Volumes/SAN DISK/Samples/Audio Samples/Kick 1-Audio Hard.wav", false },
+            { "/Volumes/SAN DISK/Samples/Sample Agency - Rage Hybrid Trap/808 - Diablo.wav", false } };
+        for (auto& a : as)
+        {
+            const bool got = isAbletonCreated (a.p);
+            check (got == a.ableton, std::string ("Ableton-made: ") + std::string (a.p).substr (std::string (a.p).find_last_of ('/') + 1), got ? "Ableton" : "3rd party");
+        }
+    }
     {   // bare note letters at the end of names
         struct B { const char* n; int pc; };
         const B bs[] = { { "Abletunes - 808 20 E.wav", 4 }, { "[Dr. Ushuu] - Avant - Sub Shot 10 - D.wav", 2 }, { "Bass_F#.wav", 6 },
